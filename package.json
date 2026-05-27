@@ -1,0 +1,42 @@
+{
+  "name": "features",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.90.16",
+    "@upstash/redis": "^1.36.1",
+    "lucide-react": "^1.7.0",
+    "motion": "^12.23.26",
+    "next": "16.1.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-icons": "^5.5.0",
+    "react-player": "^3.4.0",
+    "react-toastify": "^11.0.5",
+    "react-virtuoso": "^4.18.7",
+    "react-zoom-pan-pinch": "^4.0.3",
+    "serwist": "^9.5.7",
+    "wavesurfer.js": "^7.12.5",
+    "zod": "^4.4.3",
+    "zustand": "^5.0.12"
+  },
+  "devDependencies": {
+    "@serwist/turbopack": "^9.5.7",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "babel-plugin-react-compiler": "1.0.0",
+    "esbuild": "^0.28.0",
+    "eslint": "^9",
+    "eslint-config-next": "16.1.1",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
