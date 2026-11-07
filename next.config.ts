@@ -3,37 +3,36 @@ import { withSerwist } from "@serwist/turbopack";
 
 const nextConfig: NextConfig = {
   reactCompiler: true,
+  poweredByHeader: false,
+  serverExternalPackages: ["music-metadata", "busboy"],
   images: {
-    remotePatterns: [
+    localPatterns: [{ pathname: "/api/chat/**" }],
+    formats: ["image/webp"],
+  },
+  async rewrites() {
+    // Links stored by older versions of the app keep working.
+    return [
       {
-        protocol: "http",
-        hostname: "localhost",
-        pathname: "/api/local/**",
+        source: "/api/local/download-file/:filename",
+        has: [{ type: "query", key: "pv", value: "true" }],
+        destination: "/api/chat/private/files/:filename",
       },
+      { source: "/api/local/download-file/:filename", destination: "/api/chat/public/files/:filename" },
+      { source: "/api/local/download-file-pv/:filename", destination: "/api/chat/private/files/:filename" },
+    ];
+  },
+  async headers() {
+    return [
       {
-        hostname: "localhost",
-        pathname: "/api/images/**",
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(self), geolocation=()" },
+        ],
       },
-      {
-        protocol: "https",
-        hostname: "gosip.ir",
-        pathname: "/api/local/**",
-      },
-    ],
-    localPatterns: [
-      {
-        // Allow local API route that serves imag es using a query string, e.g. /api/local/download-file?name=...jpg
-        pathname: "/api/local/download-file/**",
-
-        // search is omitted so query strings like ?name=... are allowed
-      },
-      {
-        // Allow local API route that serves imag es using a query string, e.g. /api/local/download-file?name=...jpg
-        pathname: "/api/local/**",
-
-        // search is omitted so query strings like ?name=... are allowed
-      },
-    ],
+    ];
   },
 };
 

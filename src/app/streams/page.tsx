@@ -1,27 +1,32 @@
-"use client";
-
+import { ArrowLeft, MonitorPlay } from "lucide-react";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { buttonClass } from "@/components/ui/Button";
 
-function Page() {
+export const metadata: Metadata = { title: "Streams" };
+
+export default function StreamsPage() {
   return (
-    <div className="w-full h-dvh flex flex-col gap-2 items-center justify-center">
-      <div className="leading-loose">
-        This Feature Is{" "}
-        <span className="bg-primarry text-black px-2 py-px pb-1 mx-1 rounded-2xl font-bold ">
-          Coming Soon
+    <main className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-6 text-center">
+      <div aria-hidden className="pointer-events-none absolute left-1/2 top-1/3 h-96 w-96 -translate-x-1/2 -translate-y-1/2 animate-aurora rounded-full bg-violet-500/20 blur-[120px]" />
+      <div className="relative">
+        <span className="mx-auto mb-6 flex size-16 items-center justify-center rounded-3xl bg-elevated ring-1 ring-line-strong">
+          <MonitorPlay className="size-7 text-accent" />
         </span>
+        <span className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-accent-ink">
+          Coming soon
+        </span>
+        <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">Stream your screen</h1>
+        <p className="mx-auto mt-3 max-w-sm text-muted">
+          Share your screen live with everyone in the room, peer-to-peer. We&apos;re putting the final touches on it.
+        </p>
+        <Link href="/" className={buttonClass({ size: "lg", className: "mt-8" })}>
+          <ArrowLeft className="size-4" /> Back home
+        </Link>
       </div>
-      <Link
-        className="animate-pulse border-2 font-bold border-primarry px-3 py-1 rounded-lg"
-        href={"/"}
-      >
-        Home
-      </Link>
-    </div>
+    </main>
   );
 }
-
-export default Page;
 
 // import React, { useEffect, useRef, useState } from "react";
 // import Button from "@/components/ui/buttons/Button";

@@ -1,43 +1,35 @@
-import ReactQueryProvider from "@/providers/ReactQueryProvider";
-import ToastifyProvider from "@/providers/ToastifyProvider";
-import { Viewport } from "next";
+import "@fontsource-variable/vazirmatn";
+import "sileo/styles.css";
 import "./globals.css";
-import PWAUpdater from "@/providers/PWAUpdater";
+import { GeistMono } from "geist/font/mono";
+import { GeistSans } from "geist/font/sans";
+import type { Metadata, Viewport } from "next";
+import type { ReactNode } from "react";
+import Providers from "@/providers/Providers";
 
-export const metadata = {
-  title: "Gosip",
-  description: "Share wtf you want",
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "default",
-    title: "Gosip",
-  },
-  formatDetection: {
-    telephone: false,
-  },
+export const metadata: Metadata = {
+  title: { default: "Gosip", template: "%s · Gosip" },
+  description: "Share anything, instantly. A realtime room for messages, files, voice and video.",
+  applicationName: "Gosip",
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Gosip" },
+  formatDetection: { telephone: false },
+  icons: { icon: "/favicon.ico", apple: "/icon-192x192.png" },
 };
 
 export const viewport: Viewport = {
-  themeColor: "#000000",
+  themeColor: "#07080a",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
-      <body
-        className={` relative antialiased bg-chat-bg text-chat-text h-dvh overflow-y-scroll`}
-      >
-        <ReactQueryProvider>
-          <ToastifyProvider>{children}</ToastifyProvider>
-        </ReactQueryProvider>
-        <PWAUpdater />
+    <html lang="en" dir="ltr" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className="min-h-dvh overflow-x-hidden">
+        <Providers>{children}</Providers>
       </body>
     </html>
   );

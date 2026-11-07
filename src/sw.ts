@@ -1,5 +1,5 @@
 import { defaultCache } from "@serwist/turbopack/worker";
-import { Serwist } from "serwist";
+import { NetworkOnly, Serwist } from "serwist";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 
 declare const self: ServiceWorkerGlobalScopeEventMap &
@@ -12,7 +12,14 @@ const serwist = new Serwist({
   skipWaiting: true,
   clientsClaim: true,
   navigationPreload: true,
-  runtimeCaching: defaultCache,
+  runtimeCaching: [
+    // Live data (SSE, uploads, range-requested media) must never go through a cache.
+    {
+      matcher: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/api/"),
+      handler: new NetworkOnly(),
+    },
+    ...defaultCache,
+  ],
 });
 
 serwist.addEventListeners();

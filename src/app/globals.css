@@ -1,201 +1,148 @@
 @import "tailwindcss";
 
-:root {
-  --chat-bg: #0a0a0a;
-  --chat-text: #ffffff;
-  --pm-background: #1a1a1a;
-  --primarry: white;
-  --secondary: #05df72;
-  --warn: #fb2c36;
-}
 @theme inline {
-  --color-chat-bg: var(--chat-bg);
-  --color-chat-text: var(--chat-text);
-  --color-pm-background: var(--pm-background);
-  --color-primarry: var(--primarry);
-  --color-secondary: var(--secondary);
-  --color-warn: var(--warn);
+  --font-sans: var(--font-geist-sans), "Vazirmatn Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+@theme {
+  --color-canvas: #07080a;
+  --color-surface: #0f1013;
+  --color-elevated: #17181d;
+  --color-raised: #1f2026;
+  --color-line: rgb(255 255 255 / 0.07);
+  --color-line-strong: rgb(255 255 255 / 0.12);
+  --color-ink: #f4f4f5;
+  --color-muted: #a1a1aa;
+  --color-subtle: #6b6b76;
+  --color-accent: #05df72;
+  --color-accent-soft: #4ff3a0;
+  --color-accent-ink: #03140b;
+  --color-danger: #ff4d5a;
+
+  --ease-spring: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-fade-in: fade-in 0.2s var(--ease-out-expo);
+  --animate-fade-out: fade-out 0.15s ease-in forwards;
+  --animate-pop-in: pop-in 0.28s var(--ease-out-expo);
+  --animate-pop-out: pop-out 0.15s ease-in forwards;
+  --animate-sheet-in: sheet-in 0.35s var(--ease-out-expo);
+  --animate-panel-in: panel-in 0.4s var(--ease-out-expo);
+  --animate-typing: typing 1.2s infinite ease-in-out;
+  --animate-shimmer: shimmer 1.6s infinite linear;
+  --animate-highlight: highlight 1.6s ease-out;
+  --animate-aurora: aurora 18s infinite alternate ease-in-out;
+
+  @keyframes fade-in {
+    from { opacity: 0; }
+  }
+  @keyframes fade-out {
+    to { opacity: 0; }
+  }
+  @keyframes pop-in {
+    from { opacity: 0; transform: translateY(6px) scale(0.97); }
+  }
+  @keyframes pop-out {
+    to { opacity: 0; transform: translateY(4px) scale(0.98); }
+  }
+  @keyframes sheet-in {
+    from { opacity: 0; transform: translateY(24px) scale(0.98); }
+  }
+  @keyframes panel-in {
+    from { opacity: 0; transform: translateX(32px) scale(0.98); }
+  }
+  @keyframes typing {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+    30% { transform: translateY(-3px); opacity: 1; }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+  @keyframes highlight {
+    0%, 40% { box-shadow: 0 0 0 2px var(--color-accent), 0 0 32px -4px var(--color-accent); }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  @keyframes aurora {
+    0% { transform: translate3d(-10%, -6%, 0) rotate(0deg) scale(1); }
+    100% { transform: translate3d(8%, 6%, 0) rotate(25deg) scale(1.15); }
+  }
 }
 
 @layer base {
-  button {
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    @apply bg-accent text-accent-ink;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
     @apply cursor-pointer;
   }
-}
 
-/* Chrome, Edge, Safari */
-::-webkit-scrollbar {
-  width: 2px;
-}
-
-::-webkit-scrollbar-track {
-  background: #0a0a0a;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--primarry);
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--secondary);
-}
-
-@layer utilities {
-  input:-webkit-autofill,
-  input:-webkit-autofill:hover,
-  input:-webkit-autofill:focus,
-  input:-webkit-autofill:active {
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: #59b2ee;
-    transition: background-color 5000s ease-in-out 0s;
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent/70;
   }
-  input:-webkit-autofill {
-    @apply border-blue-500 text-gray-700;
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(255 255 255 / 0.14) transparent;
   }
 }
 
-@layer components {
-  .animateComeAndGo {
-    animation: comeAndGo infinite;
-    animation-timing-function: linear;
-    animation-duration: 1900ms;
-  }
+@utility glass {
+  @apply bg-surface/70 backdrop-blur-2xl backdrop-saturate-150;
+}
 
-  @keyframes comeAndGo {
-    from {
-      left: -100%;
-    }
-    to {
-      left: 100%;
-    }
-  }
+@utility skeleton {
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.04) 25%, rgb(255 255 255 / 0.09) 37%, rgb(255 255 255 / 0.04) 63%);
+  background-size: 400% 100%;
+  @apply animate-shimmer;
+}
 
-  .custom-range {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 6px;
-    background: #4d4d4d;
-    border-radius: 999px;
-    cursor: pointer;
-  }
+@utility pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
+}
 
-  /* Track */
-  .custom-range::-webkit-slider-runnable-track {
-    height: 6px;
-    border-radius: 999px;
-  }
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
 
-  .custom-range::-moz-range-track {
-    height: 6px;
-    border-radius: 999px;
-    background: #4d4d4d;
-  }
+@utility no-touch-callout {
+  -webkit-touch-callout: none;
+}
 
-  /* Thumb */
-  .custom-range::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    height: 12px;
-    width: 12px;
-    background: white;
-    border-radius: 50%;
-    margin-top: -3px;
-    opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-
-  .custom-range:hover::-webkit-slider-thumb {
-    opacity: 1;
-  }
-
-  .custom-range::-moz-range-thumb {
-    height: 12px;
-    width: 12px;
-    background: white;
-    border: none;
-    border-radius: 50%;
-    opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-
-  .custom-range:hover::-moz-range-thumb {
-    opacity: 1;
-  }
-
-  .animated-border {
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    overflow: hidden;
-  }
-  @keyframes border-spin {
-    0% {
-      transform: rotate(0deg);
-    }
-    100% {
-      transform: rotate(360deg);
-    }
-  }
-
-  .animated-border::before {
-    content: "";
-    position: absolute;
-    inset: -50%;
-    background: conic-gradient(
-      transparent,
-      transparent,
-      transparent,
-      transparent,
-      transparent,
-      transparent,
-      rgb(255, 255, 255),
-      transparent,
-      transparent
-    );
-    animation: border-spin 4s linear infinite;
+/* Touch devices: long-press opens our context menu instead of native text selection. */
+@media (pointer: coarse) {
+  .bubble-touch {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
   }
 }
 
-.scanButton {
-  margin: 0;
-  height: auto;
-  background: transparent;
-  padding: 0;
-  border: none;
-  cursor: pointer;
+/* Sileo toasts sit above dialogs and sheets. */
+[data-sileo-viewport] {
+  z-index: 300;
 }
 
-/* button styling */
-.scanButton {
-  --border-right: 6px;
-  --text-stroke-color: rgba(255, 255, 255, 0.6);
-  --animation-color: white;
-  --fs-size: 2em;
-  letter-spacing: 3px;
-  text-decoration: none;
-  font-size: var(--fs-size);
-  font-family: "Arial";
-  position: relative;
-  text-transform: uppercase;
-  color: transparent;
-  -webkit-text-stroke: 1px var(--text-stroke-color);
-}
-/* this is the text, when you hover on button */
-.hover-text {
-  position: absolute;
-  box-sizing: border-box;
-  content: attr(data-text);
-  color: white;
-  width: 0%;
-  inset: 0;
-  border-right: var(--border-right) solid white;
-  overflow: hidden;
-  transition: 0.5s;
-  -webkit-text-stroke: 1px white;
-}
-/* hover */
-.scanButton:hover .hover-text {
-  width: 100%;
-  filter: drop-shadow(0 0 23px white);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
