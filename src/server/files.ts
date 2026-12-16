@@ -13,7 +13,7 @@ function contentDisposition(type: "inline" | "attachment", fileName: string) {
 
 function parseRange(header: string, size: number): { start: number; end: number } | null | "invalid" {
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
-  if (!match) return null; // multi-range or garbage: ignore and send the whole file
+  if (!match) return null;
   const [, rawStart, rawEnd] = match;
   let start: number;
   let end: number;
@@ -34,7 +34,7 @@ export async function serveUpload(
   request: Request,
   uploadsDir: string,
   rawName: string,
-  { headOnly = false } = {},
+  { headOnly = false, privateCache = true } = {},
 ): Promise<Response> {
   const name = path.basename(rawName);
   if (!name || name.startsWith(".")) throw new HttpError(400, "Invalid file name");
@@ -54,7 +54,7 @@ export async function serveUpload(
     "Accept-Ranges": "bytes",
     ETag: etag,
     "Last-Modified": stat.mtime.toUTCString(),
-    "Cache-Control": "public, max-age=31536000, immutable",
+    "Cache-Control": `${privateCache ? "private" : "public"}, max-age=31536000, immutable`,
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
     "Cross-Origin-Resource-Policy": "same-origin",

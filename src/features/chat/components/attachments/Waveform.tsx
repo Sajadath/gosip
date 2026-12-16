@@ -36,7 +36,8 @@ export function Waveform({
   peaks,
   progress,
   onSeek,
-  bars = 42,
+  bars = 32,
+  mine,
   className,
 }: {
   seed: string;
@@ -44,6 +45,7 @@ export function Waveform({
   progress: number;
   onSeek?: (fraction: number) => void;
   bars?: number;
+  mine?: boolean;
   className?: string;
 }) {
   const heights = useMemo(
@@ -72,18 +74,31 @@ export function Waveform({
       onPointerMove={(event) => {
         if (event.buttons === 1) seekFromPointer(event);
       }}
-      className={cn("flex h-8 touch-none items-center gap-[2px]", onSeek && "cursor-pointer", className)}
+      className={cn(
+        "flex h-7 min-w-0 w-full touch-none items-center gap-[2px] overflow-hidden",
+        onSeek && "cursor-pointer",
+        className,
+      )}
     >
-      {heights.map((height, index) => (
-        <span
-          key={index}
-          className={cn(
-            "w-[3px] min-w-[2px] flex-1 rounded-full transition-colors duration-150",
-            index / heights.length < progress ? "bg-accent" : "bg-white/20",
-          )}
-          style={{ height: `${Math.round(height * 100)}%` }}
-        />
-      ))}
+      {heights.map((height, index) => {
+        const played = index / heights.length < progress;
+        return (
+          <span
+            key={index}
+            className={cn(
+              "min-w-0 flex-1 rounded-full transition-colors duration-100",
+              mine
+                ? played
+                  ? "bg-white"
+                  : "bg-white/30"
+                : played
+                  ? "bg-accent"
+                  : "bg-line-strong",
+            )}
+            style={{ height: `${Math.round(height * 100)}%` }}
+          />
+        );
+      })}
     </div>
   );
 }

@@ -1,11 +1,13 @@
 "use client";
 
 import { Pause, Play, RotateCcw, RotateCw, X } from "lucide-react";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef } from "react";
 import WaveSurfer from "wavesurfer.js";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
+import { SPRING_SNAPPY, TRANSITION_COLLAPSE } from "@/lib/motion";
+import { useTheme } from "@/lib/theme";
 import { formatDuration } from "@/shared/files";
 import { useAudio } from "../stores/audio";
 
@@ -16,16 +18,18 @@ function LiveWaveform() {
   const containerRef = useRef<HTMLDivElement>(null);
   const track = useAudio((state) => state.track);
   const element = useAudio((state) => state.element);
+  const { resolved } = useTheme();
   const trackId = track?.id;
   const trackSrc = track?.src;
 
   useEffect(() => {
     if (!containerRef.current || !element || !trackSrc) return;
+    const isDark = resolved === "dark";
     const surfer = WaveSurfer.create({
       container: containerRef.current,
       media: element,
       url: new URL(trackSrc, window.location.href).href,
-      height: 28,
+      height: 24,
       barWidth: 2,
       barGap: 2,
       barRadius: 2,
@@ -33,14 +37,14 @@ function LiveWaveform() {
       normalize: true,
       dragToSeek: true,
       hideScrollbar: true,
-      waveColor: "rgba(255,255,255,0.22)",
-      progressColor: "#05df72",
+      waveColor: isDark ? "rgba(255,255,255,0.22)" : "rgba(24,20,42,0.2)",
+      progressColor: isDark ? "#a594f9" : "#7660d9",
     });
     surfer.on("error", () => undefined);
     return () => surfer.destroy();
-  }, [element, trackId, trackSrc]);
+  }, [element, trackId, trackSrc, resolved]);
 
-  return <div ref={containerRef} className="h-7 w-full" />;
+  return <div ref={containerRef} className="h-6 w-full" />;
 }
 
 function ProgressTrack() {
@@ -56,8 +60,8 @@ function ProgressTrack() {
       step={0.1}
       value={currentTime}
       onChange={(event) => seek(Number(event.target.value))}
-      aria-label="Seek"
-      className="h-7 w-full cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--color-accent)_var(--p),rgb(255_255_255/0.15)_var(--p))] [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white"
+      aria-label="Seek audio"
+      className="h-6 w-full cursor-pointer appearance-none bg-transparent [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[linear-gradient(to_right,var(--accent)_var(--p),var(--line-strong)_var(--p))] [&::-webkit-slider-thumb]:-mt-1 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-accent"
       style={{ ["--p" as string]: `${percent}%` }}
     />
   );
@@ -80,32 +84,51 @@ export function NowPlayingBar() {
       initial={{ height: 0, opacity: 0 }}
       animate={{ height: "auto", opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
-      transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-      className="overflow-hidden border-b border-line"
+      transition={TRANSITION_COLLAPSE}
+      className="overflow-hidden border-t border-line"
     >
-      <div className="mx-auto flex max-w-5xl items-center gap-2 px-3 py-2 sm:gap-3 sm:px-5">
-        <button
+      <div className="flex items-center gap-2 px-3 py-1.5 sm:gap-2.5 sm:px-4">
+        <motion.button
           type="button"
           onClick={() => toggle()}
           aria-label={playing ? "Pause" : "Play"}
-          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition active:scale-95"
+          whileTap={{ scale: 0.9 }}
+          transition={SPRING_SNAPPY}
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink transition-colors duration-150 hover:bg-accent-hover"
         >
-          {buffering ? <Spinner className="size-4" /> : playing ? <Pause className="size-4 fill-current" /> : <Play className="ml-0.5 size-4 fill-current" />}
-        </button>
+          <AnimatePresence mode="popLayout" initial={false}>
+            <motion.span
+              key={buffering ? "loading" : playing ? "pause" : "play"}
+              initial={{ scale: 0.6, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.6, opacity: 0 }}
+              transition={SPRING_SNAPPY}
+              className="flex"
+            >
+              {buffering ? (
+                <Spinner className="size-4" />
+              ) : playing ? (
+                <Pause className="size-3.5 fill-current" aria-hidden="true" />
+              ) : (
+                <Play className="ml-0.5 size-3.5 fill-current" aria-hidden="true" />
+              )}
+            </motion.span>
+          </AnimatePresence>
+        </motion.button>
         <IconButton label="Back 10 seconds" size="icon-sm" onClick={() => skip(-10)} className="hidden sm:inline-flex" tooltipSide="bottom">
-          <RotateCcw />
+          <RotateCcw aria-hidden="true" />
         </IconButton>
         <IconButton label="Forward 10 seconds" size="icon-sm" onClick={() => skip(10)} className="hidden sm:inline-flex" tooltipSide="bottom">
-          <RotateCw />
+          <RotateCw aria-hidden="true" />
         </IconButton>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-3">
-            <p className="truncate text-xs font-medium" dir="auto">
+            <p className="truncate text-xs font-medium text-ink" dir="auto">
               {track.title}
               {track.artist && <span className="text-muted"> · {track.artist}</span>}
             </p>
-            <span className="shrink-0 text-[11px] tabular-nums text-muted">
+            <span className="shrink-0 text-[11px] tabular-nums text-subtle">
               {formatDuration(currentTime)} / {formatDuration(duration)}
             </span>
           </div>
@@ -116,12 +139,12 @@ export function NowPlayingBar() {
           type="button"
           onClick={cycleRate}
           aria-label="Playback speed"
-          className="h-7 shrink-0 rounded-full bg-white/[0.06] px-2.5 text-[11px] font-semibold tabular-nums text-muted ring-1 ring-inset ring-line transition hover:text-ink"
+          className="h-7 shrink-0 rounded-full bg-input-pill px-2.5 text-[11px] font-semibold tabular-nums text-muted transition-colors hover:bg-raised hover:text-ink"
         >
           {rate}×
         </button>
         <IconButton label="Close player" size="icon-sm" onClick={close} tooltipSide="bottom">
-          <X />
+          <X aria-hidden="true" />
         </IconButton>
       </div>
     </motion.div>

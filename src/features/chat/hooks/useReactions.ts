@@ -2,8 +2,8 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { sileo } from "sileo";
-import type { Message, Reaction, ReactionUser, Room } from "@/shared/chat";
-import { useIdentity } from "@/features/identity/store";
+import type { AuthUser, Message, Reaction, ReactionUser, Room } from "@/shared/chat";
+import { AUTH_QUERY_KEY } from "@/features/auth/store";
 import { chatApi } from "../api";
 import { findMessage, patchMessage } from "../cache";
 import { useEmojiPrefs } from "../stores/emoji";
@@ -26,25 +26,29 @@ export function toggled(reactions: Reaction[] | undefined, emoji: string, user: 
   return next.length > 0 ? next : undefined;
 }
 
-export function hasReacted(message: Message, emoji: string, clientId: string) {
-  return !!message.reactions?.some((reaction) => reaction.emoji === emoji && reaction.users.some((user) => user.id === clientId));
+export function hasReacted(message: Message, emoji: string, userId: string) {
+  return !!message.reactions?.some((reaction) => reaction.emoji === emoji && reaction.users.some((user) => user.id === userId));
 }
 
 export function useToggleReaction(room: Room) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
-    mutationFn: ({ messageId, emoji }: { messageId: string; emoji: string }) => {
-      const { clientId, name } = useIdentity.getState();
-      return chatApi.react(room, messageId, { emoji, clientId, name });
-    },
+    mutationFn: ({ messageId, emoji }: { messageId: string; emoji: string }) =>
+      chatApi.react(room, messageId, emoji),
     onMutate: ({ messageId, emoji }) => {
-      const { clientId, name } = useIdentity.getState();
+      const user = queryClient.getQueryData<{ user: AuthUser | null }>(AUTH_QUERY_KEY)?.user;
       const before = findMessage(queryClient, room, messageId)?.reactions;
-      patchMessage(queryClient, room, messageId, (message) => ({
-        ...message,
-        reactions: toggled(message.reactions, emoji, { id: clientId, name }),
-      }));
+      if (user) {
+        patchMessage(queryClient, room, messageId, (message) => ({
+          ...message,
+          reactions: toggled(message.reactions, emoji, {
+            id: user.id,
+            name: user.displayName,
+            avatarUrl: user.avatarUrl,
+          }),
+        }));
+      }
       return { before };
     },
     onSuccess: ({ reactions }, { messageId }) => {

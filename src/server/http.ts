@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import type { Room } from "@/shared/chat";
-import { getRoomInfo } from "./rooms";
+import { assertSameOrigin } from "./auth";
 
 export class HttpError extends Error {
   constructor(
@@ -30,22 +29,21 @@ function toErrorResponse(error: unknown) {
   return json({ error: "Something went wrong on our side" }, { status: 500 });
 }
 
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 /** Wraps a route handler so thrown HttpError/ZodError turn into proper JSON responses. */
 export function handler<Args extends unknown[]>(fn: (...args: Args) => Promise<Response>) {
   return async (...args: Args): Promise<Response> => {
     try {
+      const first = args[0];
+      if (first instanceof Request && MUTATING_METHODS.has(first.method.toUpperCase())) {
+        assertSameOrigin(first);
+      }
       return await fn(...args);
     } catch (error) {
       return toErrorResponse(error);
     }
   };
-}
-
-/** Resolves the `[room]` segment to an existing room, or throws a 404. */
-export async function resolveRoom(params: Promise<{ room: string }>): Promise<Room> {
-  const { room } = await params;
-  if (!(await getRoomInfo(room))) throw new HttpError(404, "Room not found");
-  return room;
 }
 
 export function clientIp(request: Request) {

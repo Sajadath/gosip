@@ -1,0 +1,150 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id
+  username     String   @unique
+  displayName  String
+  bio          String   @default("")
+  avatarPath   String?
+  passwordHash String
+  createdAt    DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+
+  sessions     Session[]
+  memberships  RoomMember[]
+  messages     Message[]
+  reactions    MessageReaction[]
+  createdRooms Room[]            @relation("CreatedRooms")
+  bansReceived RoomBan[]         @relation("BansReceived")
+  bansIssued   RoomBan[]         @relation("BansIssued")
+
+  @@index([displayName])
+}
+
+model Session {
+  id         String   @id
+  tokenHash  String   @unique
+  userId     String
+  userAgent  String   @default("")
+  ipAddress  String   @default("")
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Room {
+  id              String   @id
+  kind            String   // "lounge" | "group" | "dm" | "saved"
+  title           String
+  description     String   @default("")
+  avatarPath      String?
+  inviteCode      String?  @unique
+  dmKey           String?  @unique
+  ownerId         String?
+  pinnedMessageId String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+
+  owner    User?        @relation("CreatedRooms", fields: [ownerId], references: [id], onDelete: SetNull)
+  members  RoomMember[]
+  bans     RoomBan[]
+  messages Message[]
+
+  @@index([kind])
+  @@index([updatedAt])
+}
+
+model RoomMember {
+  id         String   @id
+  roomId     String
+  userId     String
+  role       String   @default("member") // "owner" | "admin" | "member"
+  joinedAt   DateTime @default(now())
+  lastReadAt DateTime @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+  @@index([roomId])
+}
+
+model RoomBan {
+  id         String   @id
+  roomId     String
+  userId     String
+  bannedById String?
+  reason     String   @default("")
+  createdAt  DateTime @default(now())
+
+  room     Room  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user     User  @relation("BansReceived", fields: [userId], references: [id], onDelete: Cascade)
+  bannedBy User? @relation("BansIssued", fields: [bannedById], references: [id], onDelete: SetNull)
+
+  @@unique([roomId, userId])
+  @@index([roomId])
+}
+
+model Message {
+  id         String    @id
+  roomId     String
+  senderId   String?
+  senderName String
+  text       String    @default("")
+  editedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  attachmentDiskName     String?
+  attachmentOriginalName String?
+  attachmentKind         String?
+  attachmentSize         Int?
+  attachmentMime         String?
+  attachmentWidth        Int?
+  attachmentHeight       Int?
+  attachmentDuration     Float?
+  attachmentPlaceholder  String?
+  attachmentVoice        Boolean @default(false)
+  attachmentWaveform     String?
+
+  replyToId                 String?
+  replyToName               String?
+  replyToText               String?
+  replyToAttachmentKind     String?
+  replyToAttachmentDiskName String?
+  replyToAttachmentFileName String?
+  replyToAttachmentVoice    Boolean @default(false)
+
+  room      Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender    User?             @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  reactions MessageReaction[]
+
+  @@index([roomId, createdAt, id])
+  @@index([senderId])
+}
+
+model MessageReaction {
+  id        String   @id
+  messageId String
+  userId    String
+  emoji     String
+  createdAt DateTime @default(now())
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+}

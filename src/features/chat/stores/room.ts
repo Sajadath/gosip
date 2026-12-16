@@ -1,24 +1,30 @@
 "use client";
 
 import { create } from "zustand";
-import type { Activity, Member, Message } from "@/shared/chat";
+import type { Activity, BannedMember, Member, Message, RoomInfo } from "@/shared/chat";
 
 export type ConnectionStatus = "connecting" | "online" | "reconnecting";
 
 interface RoomUiState {
   connection: ConnectionStatus;
+  roomInfo: RoomInfo | null;
   members: Member[];
+  banned: BannedMember[];
   typing: Record<string, { name: string; activity: Activity; until: number }>;
   unread: number;
   atBottom: boolean;
   highlightedId: string | null;
   pendingDelete: Message | null;
   infoOpen: boolean;
+  sidebarOpen: boolean;
+  profileUserId: string | null;
   /** Message whose full emoji picker is open (touch devices). */
   pickerFor: Message | null;
 
   setConnection: (status: ConnectionStatus) => void;
+  setRoomInfo: (info: RoomInfo | null) => void;
   setMembers: (members: Member[]) => void;
+  setBanned: (banned: BannedMember[]) => void;
   markTyping: (clientId: string, name: string, activity: Activity) => void;
   clearTyping: (clientId?: string) => void;
   pruneTyping: () => void;
@@ -27,6 +33,8 @@ interface RoomUiState {
   highlight: (id: string | null) => void;
   askDelete: (message: Message | null) => void;
   setInfoOpen: (open: boolean) => void;
+  setSidebarOpen: (open: boolean) => void;
+  openProfile: (userId: string | null) => void;
   openPicker: (message: Message | null) => void;
   reset: () => void;
 }
@@ -35,13 +43,17 @@ const TYPING_TTL = 4_000;
 
 const initial = {
   connection: "connecting" as ConnectionStatus,
+  roomInfo: null as RoomInfo | null,
   members: [] as Member[],
+  banned: [] as BannedMember[],
   typing: {},
   unread: 0,
   atBottom: true,
   highlightedId: null,
   pendingDelete: null,
   infoOpen: false,
+  sidebarOpen: false,
+  profileUserId: null as string | null,
   pickerFor: null,
 };
 
@@ -49,7 +61,9 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   ...initial,
 
   setConnection: (connection) => set({ connection }),
+  setRoomInfo: (roomInfo) => set({ roomInfo }),
   setMembers: (members) => set({ members }),
+  setBanned: (banned) => set({ banned }),
 
   markTyping: (clientId, name, activity) =>
     set((state) => ({ typing: { ...state.typing, [clientId]: { name, activity, until: Date.now() + TYPING_TTL } } })),
@@ -75,6 +89,8 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   highlight: (highlightedId) => set({ highlightedId }),
   askDelete: (pendingDelete) => set({ pendingDelete }),
   setInfoOpen: (infoOpen) => set({ infoOpen }),
+  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+  openProfile: (profileUserId) => set({ profileUserId }),
   openPicker: (pickerFor) => set({ pickerFor }),
   reset: () => set(initial),
 }));

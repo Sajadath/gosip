@@ -1,163 +1,305 @@
 "use client";
 
-import { ChevronLeft, Download, Hash, Lock, PencilLine, Plus, UserPlus, Users } from "lucide-react";
-import Link from "next/link";
+import { Bookmark, Eye, Hash, Menu, MonitorPlay, MonitorUp, MoreVertical, Pin, Square, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { DropdownMenu } from "radix-ui";
-import { useState, type Ref } from "react";
+import type { Ref } from "react";
+import { sileo } from "sileo";
 import { useShallow } from "zustand/react/shallow";
 import { Avatar } from "@/components/ui/Avatar";
-import { buttonClass } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Tip } from "@/components/ui/Tip";
-import { menuContentClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
-import { NameDialog } from "@/features/identity/NameDialog";
-import { useIdentity } from "@/features/identity/store";
-import { useInstallPrompt } from "@/features/pwa/store";
-import { CreateRoomDialog } from "@/features/rooms/CreateRoomDialog";
+import { useAuth } from "@/features/auth/store";
 import { cn } from "@/lib/cn";
+import { SPRING_BOUNCY, TRANSITION_COLLAPSE } from "@/lib/motion";
 import type { RoomInfo } from "@/shared/chat";
+import { roomsApi } from "../api";
+import { streamEngine } from "@/features/stream/engine";
+import { useStreamStore } from "@/features/stream/store";
 import { useAudio } from "../stores/audio";
 import { useRoomUi } from "../stores/room";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { RoomStatus } from "./RoomStatus";
 
-function ProfileMenu() {
-  const name = useIdentity((state) => state.name);
-  const canInstall = useInstallPrompt((state) => !!state.deferred);
-  const install = useInstallPrompt((state) => state.install);
-  const [renaming, setRenaming] = useState(false);
-  const [creating, setCreating] = useState(false);
-
-  return (
-    <>
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            type="button"
-            aria-label="Your profile"
-            className="rounded-full p-0.5 ring-1 ring-transparent transition hover:ring-line-strong data-[state=open]:ring-accent/50"
-          >
-            <Avatar name={name || "?"} className="size-9" />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content className={menuContentClass} align="end" sideOffset={8} collisionPadding={12}>
-            <div className="flex items-center gap-3 px-3 py-2">
-              <Avatar name={name || "?"} />
-              <div className="min-w-0">
-                <p className="text-[11px] text-subtle">Chatting as</p>
-                <p className="truncate text-sm font-semibold" dir="auto">
-                  {name}
-                </p>
-              </div>
-            </div>
-            <DropdownMenu.Separator className={menuSeparatorClass} />
-            <DropdownMenu.Item className={menuItemClass} onSelect={() => setRenaming(true)}>
-              <PencilLine /> Change name
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={menuItemClass} onSelect={() => useRoomUi.getState().setInfoOpen(true)}>
-              <UserPlus /> Invite people
-            </DropdownMenu.Item>
-            <DropdownMenu.Item className={menuItemClass} onSelect={() => setCreating(true)}>
-              <Plus /> New private room
-            </DropdownMenu.Item>
-            {canInstall && (
-              <DropdownMenu.Item className={menuItemClass} onSelect={() => void install()}>
-                <Download /> Install app
-              </DropdownMenu.Item>
-            )}
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-      <NameDialog open={renaming} onOpenChange={setRenaming} />
-      <CreateRoomDialog open={creating} onOpenChange={setCreating} />
-    </>
-  );
-}
-
-/** Stacked avatars of who's here right now; opens the member list. */
 function LiveMembers() {
   const online = useRoomUi(useShallow((state) => state.members.filter((member) => member.online)));
-  const clientId = useIdentity((state) => state.clientId);
-  const others = online.filter((member) => member.id !== clientId);
+  const { user } = useAuth();
+  const others = online.filter((member) => member.id !== user?.id);
   const shown = others.slice(0, 3);
   const extra = others.length - shown.length;
 
+  if (shown.length === 0) return null;
+
   return (
-    <Tip label={others.length ? `${online.length} online · see members` : "Members"} side="bottom">
+    <Tip label={`${online.length} online · view members`} side="bottom">
       <button
         type="button"
         onClick={() => useRoomUi.getState().setInfoOpen(true)}
-        aria-label="Members"
-        className="flex h-10 items-center gap-1.5 rounded-full px-2 text-muted transition hover:bg-white/[0.06] hover:text-ink"
+        aria-label={`${online.length} online, view members`}
+        className="hidden h-9 items-center gap-1.5 rounded-full px-2 text-muted transition-colors duration-150 hover:bg-raised hover:text-ink sm:flex"
       >
-        {shown.length === 0 ? (
-          <Users className="size-5" />
-        ) : (
-          <span className="flex -space-x-2.5">
-            <AnimatePresence initial={false} mode="popLayout">
-              {shown.map((member) => (
-                <motion.span
-                  key={member.id}
-                  layout
-                  initial={{ scale: 0.4, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.4, opacity: 0 }}
-                  className="rounded-full ring-2 ring-surface"
-                >
-                  <Avatar name={member.name} className="size-7 text-[10px]" />
-                </motion.span>
-              ))}
-            </AnimatePresence>
-          </span>
-        )}
+        <span className="flex -space-x-1.5">
+          <AnimatePresence initial={false} mode="popLayout">
+            {shown.map((member) => (
+              <motion.span
+                key={member.id}
+                layout
+                initial={{ scale: 0.5, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.5, opacity: 0 }}
+                transition={SPRING_BOUNCY}
+                className="flex rounded-full ring-2 ring-surface"
+              >
+                <Avatar name={member.name} src={member.avatarUrl} className="size-6 text-[9px]" />
+              </motion.span>
+            ))}
+          </AnimatePresence>
+        </span>
         {extra > 0 && <span className="text-xs font-semibold tabular-nums">+{extra}</span>}
       </button>
     </Tip>
   );
 }
 
-export function ChatHeader({ room, ref }: { room: RoomInfo; ref?: Ref<HTMLElement> }) {
-  const hasTrack = useAudio((state) => !!state.track);
-  const connection = useRoomUi((state) => state.connection);
-  const RoomIcon = room.kind === "lounge" ? Hash : Lock;
+function PinnedBar({ room, onJump }: { room: RoomInfo; onJump: (id: string) => void }) {
+  const pinned = room.pinnedMessage;
+  const canUnpin =
+    room.kind === "saved" ||
+    room.kind === "dm" ||
+    room.myRole === "owner" ||
+    room.myRole === "admin";
+
+  const unpin = async () => {
+    try {
+      const { room: updated } = await roomsApi.update(room.id, { pinnedMessageId: null });
+      useRoomUi.getState().setRoomInfo(updated);
+    } catch (error) {
+      sileo.error({ title: "Couldn't unpin message", description: (error as Error).message });
+    }
+  };
 
   return (
-    <header ref={ref} className="glass absolute inset-x-0 top-0 z-30 border-b border-line pt-safe">
-      <div className="mx-auto flex h-16 max-w-5xl items-center gap-1.5 px-2 sm:gap-2 sm:px-5">
-        <Tip label="Home" side="bottom">
-          <Link href="/" aria-label="Back to home" className={buttonClass({ variant: "ghost", size: "icon" })}>
-            <ChevronLeft />
-          </Link>
-        </Tip>
-
-        <button
-          type="button"
-          onClick={() => useRoomUi.getState().setInfoOpen(true)}
-          className="-ml-1 flex min-w-0 flex-1 items-center gap-3 rounded-2xl p-1 pr-2 text-left transition hover:bg-white/[0.04]"
-          aria-label={`${room.title}, room info and members`}
+    <AnimatePresence initial={false}>
+      {pinned && (
+        <motion.div
+          key="pinned"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={TRANSITION_COLLAPSE}
+          className="overflow-hidden border-t border-line"
         >
-          <span className="relative flex size-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-accent/30 to-accent/5 ring-1 ring-inset ring-accent/25">
-            <RoomIcon className="size-[18px] text-accent" />
-            <span
-              className={cn(
-                "absolute -bottom-0.5 -right-0.5 size-3 rounded-full ring-[3px] ring-surface transition-colors",
-                connection === "online" ? "bg-accent" : "bg-amber-300",
-              )}
-            />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-semibold leading-tight tracking-tight" dir="auto">
-              {room.title}
-            </span>
-            <RoomStatus kind={room.kind} />
-          </span>
-        </button>
+          <div className="flex items-center gap-2 px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => onJump(pinned.id)}
+              className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-0.5 text-left transition-colors hover:bg-raised/60"
+            >
+              <Pin className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+              <span className="w-[2px] self-stretch rounded-full bg-accent" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] font-semibold text-accent-text">
+                  Pinned · {pinned.senderName}
+                </span>
+                <span className="block truncate text-xs text-muted" dir="auto">
+                  {pinned.text || (pinned.voice ? "Voice message" : pinned.attachmentKind ? `Shared ${pinned.attachmentKind}` : "Message")}
+                </span>
+              </span>
+            </button>
+            {canUnpin && (
+              <IconButton label="Unpin message" size="icon-sm" tooltip={false} onClick={() => void unpin()}>
+                <X aria-hidden="true" />
+              </IconButton>
+            )}
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
 
-        <LiveMembers />
-        <ProfileMenu />
+function LiveStreamBanner({ room }: { room: RoomInfo }) {
+  const streams = useStreamStore((state) => state.streams);
+  const mode = useStreamStore((state) => state.mode);
+  const activeStreamId = useStreamStore((state) => state.activeStreamId);
+  const setLayout = useStreamStore((state) => state.setLayout);
+
+  const primary = streams[0];
+  if (!primary) return null;
+
+  const isHosting = mode === "hosting" && activeStreamId === primary.id;
+  const isWatching = mode === "watching" && activeStreamId === primary.id;
+
+  return (
+    <AnimatePresence initial={false}>
+      <motion.div
+        key="live-banner"
+        initial={{ height: 0, opacity: 0 }}
+        animate={{ height: "auto", opacity: 1 }}
+        exit={{ height: 0, opacity: 0 }}
+        transition={TRANSITION_COLLAPSE}
+        className="overflow-hidden border-t border-line bg-rose-500/10"
+      >
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
+              <span className="size-1.5 animate-pulse rounded-full bg-white" />
+              LIVE
+            </span>
+            <p className="truncate text-xs font-medium text-ink" dir="auto">
+              <span className="font-semibold">{primary.hostName}</span>
+              <span className="text-muted"> · {primary.title}</span>
+            </p>
+            <span className="hidden shrink-0 items-center gap-1 text-[11px] tabular-nums text-subtle sm:inline-flex">
+              <Eye className="size-3" aria-hidden="true" /> {primary.viewers.length}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {isHosting ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setLayout("theater")}
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-raised"
+                >
+                  <MonitorPlay className="size-3" aria-hidden="true" /> Open
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void streamEngine.stopHosting(room.id)}
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                >
+                  <Square className="size-2.5 fill-current" aria-hidden="true" /> End
+                </button>
+              </>
+            ) : isWatching ? (
+              <button
+                type="button"
+                onClick={() => setLayout("theater")}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
+              >
+                <MonitorPlay className="size-3" aria-hidden="true" /> Watching
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void streamEngine.joinStream(room.id, primary)}
+                className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
+              >
+                <MonitorPlay className="size-3" aria-hidden="true" /> Join
+              </button>
+            )}
+          </div>
+        </div>
+      </motion.div>
+    </AnimatePresence>
+  );
+}
+
+export function ChatHeader({
+  room,
+  onJump,
+  ref,
+}: {
+  room: RoomInfo;
+  onJump: (id: string) => void;
+  ref?: Ref<HTMLElement>;
+}) {
+  const hasTrack = useAudio((state) => !!state.track);
+  const connection = useRoomUi((state) => state.connection);
+  const infoOpen = useRoomUi((state) => state.infoOpen);
+  const streamMode = useStreamStore((state) => state.mode);
+  const setGoLiveOpen = useStreamStore((state) => state.setGoLiveOpen);
+  const setStreamLayout = useStreamStore((state) => state.setLayout);
+  const canStream = room.kind !== "saved";
+
+  return (
+    <header
+      ref={ref}
+      className="pointer-events-none absolute inset-x-0 top-0 z-30 px-2.5 pt-[max(env(safe-area-inset-top),10px)] sm:px-4"
+    >
+      <div className="tg-glass pointer-events-auto mx-auto max-w-[740px] overflow-hidden rounded-[26px]">
+        <div className="flex h-[52px] items-center gap-1.5 px-2 sm:gap-2 sm:px-2.5">
+          <IconButton
+            label="Rooms and menu"
+            tooltipSide="bottom"
+            onClick={() => useRoomUi.getState().setSidebarOpen(true)}
+            className="lg:hidden"
+          >
+            <Menu aria-hidden="true" />
+          </IconButton>
+
+          <button
+            type="button"
+            onClick={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pl-0.5 pr-2 text-left transition-colors duration-150 hover:bg-raised/60"
+            aria-label={`${room.title}, toggle room info`}
+          >
+            <span className="relative shrink-0">
+              {room.kind === "saved" ? (
+                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
+                  <Bookmark className="size-4 fill-current" aria-hidden="true" />
+                </span>
+              ) : room.kind === "lounge" ? (
+                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
+                  <Hash className="size-4" aria-hidden="true" />
+                </span>
+              ) : (
+                <Avatar name={room.title} src={room.avatarUrl} className="size-9 text-xs" />
+              )}
+              {(room.kind !== "saved" || connection !== "online") && (
+                <span
+                  className={cn(
+                    "absolute bottom-0 right-0 size-2.5 rounded-full ring-2 ring-surface transition-colors",
+                    connection === "online" ? "bg-online" : "bg-warning",
+                  )}
+                  aria-hidden="true"
+                />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
+                {room.title}
+              </span>
+              <RoomStatus room={room} />
+            </span>
+          </button>
+
+          {room.kind !== "saved" && room.kind !== "dm" && <LiveMembers />}
+
+          {canStream && (
+            <IconButton
+              label={streamMode === "hosting" ? "Open your live stream" : "Share screen live"}
+              tooltipSide="bottom"
+              onClick={() => {
+                if (streamMode === "hosting") setStreamLayout("theater");
+                else setGoLiveOpen(true);
+              }}
+              className={cn(
+                streamMode === "hosting" && "bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 hover:text-rose-300",
+              )}
+            >
+              <MonitorUp aria-hidden="true" />
+            </IconButton>
+          )}
+
+          <ThemeToggle className="hidden sm:inline-flex" />
+
+          <IconButton
+            label={infoOpen ? "Close room info" : "Room info"}
+            tooltipSide="bottom"
+            onClick={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
+            aria-pressed={infoOpen}
+            className={cn(infoOpen && "bg-accent-subtle text-accent-text hover:bg-accent-subtle hover:text-accent-text")}
+          >
+            <MoreVertical aria-hidden="true" />
+          </IconButton>
+        </div>
+        <LiveStreamBanner room={room} />
+        <PinnedBar room={room} onJump={onJump} />
+        <AnimatePresence initial={false}>{hasTrack && <NowPlayingBar key="player" />}</AnimatePresence>
       </div>
-      <AnimatePresence initial={false}>{hasTrack && <NowPlayingBar key="player" />}</AnimatePresence>
     </header>
   );
 }

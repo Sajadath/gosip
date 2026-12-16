@@ -14,4 +14,4 @@ export function useMediaQuery(query: string, serverFallback = false) {
   );
 }
 
-export const useCoarsePointer = () => useMediaQuery("(pointer: coarse)");
+export const useCoarsePointer = () => useMediaQuery("(hover: none) and (pointer: coarse)");

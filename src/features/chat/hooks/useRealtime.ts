@@ -1,32 +1,39 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { sileo } from "sileo";
 import type { Room, ServerEvent } from "@/shared/chat";
-import { useIdentity } from "@/features/identity/store";
+import { useAuth } from "@/features/auth/store";
+import { streamEngine } from "@/features/stream/engine";
+import { useStreamStore } from "@/features/stream/store";
 import { messagesKey, patchMessage, removeMessage, upsertMessage } from "../cache";
 import { useRoomUi } from "../stores/room";
 import { useUploads } from "../stores/uploads";
 
-/** Subscribes to the room's SSE stream and folds events into the query cache. */
+/** Subscribes to the authenticated room SSE stream and folds events into query cache, presence, and live streams. */
 export function useRealtime(room: Room) {
   const queryClient = useQueryClient();
-  const clientId = useIdentity((state) => state.clientId);
-  const name = useIdentity((state) => state.name);
+  const router = useRouter();
+  const { user } = useAuth();
+  const userId = user?.id;
 
   useEffect(() => {
-    if (!name) return;
+    if (!userId) return;
     const ui = useRoomUi.getState();
     ui.setConnection("connecting");
+    useStreamStore.getState().setRoom(room);
 
     let hasConnectedBefore = false;
-    const params = new URLSearchParams({ clientId, name });
-    const source = new EventSource(`/api/chat/${room}/events?${params}`);
+    const source = new EventSource(`/api/chat/${encodeURIComponent(room)}/events`);
 
     source.onopen = () => {
       useRoomUi.getState().setConnection("online");
-      // Catch up on anything missed while disconnected.
-      if (hasConnectedBefore) void queryClient.invalidateQueries({ queryKey: messagesKey(room) });
+      if (hasConnectedBefore) {
+        void queryClient.invalidateQueries({ queryKey: messagesKey(room) });
+        void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      }
       hasConnectedBefore = true;
     };
 
@@ -43,24 +50,91 @@ export function useRealtime(room: Room) {
 
       switch (data.type) {
         case "ready":
+          state.setMembers(data.members);
+          state.setRoomInfo(data.room);
+          useStreamStore.getState().setPeerId(data.peerId);
+          streamEngine.syncRoomStreams(room, data.streams);
+          break;
         case "members":
           state.setMembers(data.members);
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+          break;
+        case "streams":
+          streamEngine.syncRoomStreams(room, data.streams);
+          break;
+        case "stream.signal":
+          void streamEngine.handleSignal(room, data.streamId, data.fromPeerId, data.signal);
+          break;
+        case "room.updated":
+          state.setRoomInfo(data.room);
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+          break;
+        case "room.deleted":
+          source.close();
+          void streamEngine.leaveOrStop(room);
+          sileo.info({ title: "This chat was deleted" });
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+          router.replace("/chat");
+          break;
+        case "member.kicked":
+          if (data.userId === userId) {
+            source.close();
+            void streamEngine.leaveOrStop(room);
+            sileo.error({
+              title: data.banned ? "You were banned from this group" : "You were removed from this group",
+              description: data.reason,
+            });
+            void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+            router.replace("/chat");
+          }
           break;
         case "typing":
-          if (data.clientId !== clientId) state.markTyping(data.clientId, data.name, data.activity ?? "typing");
+          if (data.clientId !== userId) state.markTyping(data.clientId, data.name, data.activity ?? "typing");
           break;
         case "message.created": {
           const { message } = data;
           upsertMessage(queryClient, room, message);
           useUploads.getState().remove(message.id);
           if (message.sender.id) state.clearTyping(message.sender.id);
-          const mine = message.sender.id === clientId;
+          const mine = message.sender.id === userId;
           if (!mine && !state.atBottom) state.bumpUnread();
           if (!mine && document.hidden) notifyHidden();
+
+          // Push Twitch/YouTube-style floating pop-up chat overlay when watching/hosting in fullscreen or chat-hidden mode
+          const st = useStreamStore.getState();
+          if (
+            st.mode !== "idle" &&
+            st.popupChatEnabled &&
+            !message.stream &&
+            (st.layout === "fullscreen" || !st.sideChatOpen)
+          ) {
+            const snippet =
+              message.text ||
+              (message.attachment
+                ? message.attachment.voice
+                  ? "Sent a voice message"
+                  : `Shared ${message.attachment.fileName}`
+                : "");
+            if (snippet) {
+              st.pushPopup({
+                id: message.id,
+                senderName: message.sender.name,
+                senderAvatar: message.sender.avatarUrl ?? null,
+                text: snippet,
+              });
+            }
+          }
+
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         }
+        case "message.updated":
+          upsertMessage(queryClient, room, data.message);
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+          break;
         case "message.deleted":
           removeMessage(queryClient, room, data.id);
+          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         case "message.reactions": {
           const reactions = data.reactions.length > 0 ? data.reactions : undefined;
@@ -70,13 +144,19 @@ export function useRealtime(room: Room) {
       }
     };
 
-    const prune = window.setInterval(() => useRoomUi.getState().pruneTyping(), 1_000);
+    const prune = window.setInterval(() => {
+      useRoomUi.getState().pruneTyping();
+      useStreamStore.getState().prunePopups();
+    }, 1_000);
 
     return () => {
       source.close();
       window.clearInterval(prune);
+      void streamEngine.leaveOrStop(room);
+      useStreamStore.getState().setPeerId(null);
+      useStreamStore.getState().setStreams([]);
     };
-  }, [room, clientId, name, queryClient]);
+  }, [room, userId, queryClient, router]);
 
   useEffect(() => {
     useRoomUi.getState().reset();

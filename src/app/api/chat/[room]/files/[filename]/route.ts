@@ -1,23 +1,22 @@
 import type { NextRequest } from "next/server";
+import { requireAuth } from "@/server/auth";
 import { roomPaths } from "@/server/config";
-import { handler, resolveRoom } from "@/server/http";
 import { serveUpload } from "@/server/files";
+import { handler } from "@/server/http";
+import { requireRoomAccess } from "@/server/rooms";
 
 type Context = { params: Promise<{ room: string; filename: string }> };
 
-function safeDecode(value: string) {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-}
+export const GET = handler(async (request: NextRequest, { params }: Context) => {
+  const { user } = await requireAuth(request);
+  const { room: roomId, filename } = await params;
+  const access = await requireRoomAccess(roomId, user.id);
+  return serveUpload(request, roomPaths(access.room.id).uploadsDir, filename, { privateCache: true });
+});
 
-async function serve(request: NextRequest, { params }: Context, headOnly: boolean) {
-  const room = await resolveRoom(params);
-  const { filename } = await params;
-  return serveUpload(request, roomPaths(room).uploadsDir, safeDecode(filename), { headOnly });
-}
-
-export const GET = handler((request: NextRequest, context: Context) => serve(request, context, false));
-export const HEAD = handler((request: NextRequest, context: Context) => serve(request, context, true));
+export const HEAD = handler(async (request: NextRequest, { params }: Context) => {
+  const { user } = await requireAuth(request);
+  const { room: roomId, filename } = await params;
+  const access = await requireRoomAccess(roomId, user.id);
+  return serveUpload(request, roomPaths(access.room.id).uploadsDir, filename, { headOnly: true, privateCache: true });
+});

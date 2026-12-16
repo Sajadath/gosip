@@ -4,19 +4,23 @@ import { cn } from "@/lib/cn";
 
 export function ListSkeleton() {
   const rows = [
-    { mine: false, w: "w-52", h: "h-11" },
-    { mine: false, w: "w-72", h: "h-16" },
-    { mine: true, w: "w-44", h: "h-11" },
-    { mine: false, w: "w-60", h: "h-40" },
-    { mine: true, w: "w-64", h: "h-14" },
-    { mine: true, w: "w-36", h: "h-11" },
+    { mine: false, w: "w-48", h: "h-10" },
+    { mine: false, w: "w-68", h: "h-14" },
+    { mine: true, w: "w-40", h: "h-10" },
+    { mine: false, w: "w-56", h: "h-36" },
+    { mine: true, w: "w-60", h: "h-12" },
+    { mine: true, w: "w-32", h: "h-10" },
   ];
   return (
-    <div className="mx-auto flex h-full w-full max-w-3xl flex-col justify-end gap-3 px-4 pb-32" aria-busy aria-label="Loading messages">
+    <div
+      className="mx-auto flex h-full w-full max-w-[740px] flex-col justify-end gap-2.5 px-4 pb-28"
+      aria-busy="true"
+      aria-label="Loading messages"
+    >
       {rows.map((row, index) => (
-        <div key={index} className={cn("flex items-end gap-2", row.mine && "flex-row-reverse")}>
+        <div key={index} className={cn("flex items-end gap-2.5", row.mine && "flex-row-reverse")}>
           {!row.mine && <span className="skeleton size-8 rounded-full" />}
-          <span className={cn("skeleton max-w-[75%] rounded-[22px]", row.w, row.h)} />
+          <span className={cn("skeleton max-w-[75%] rounded-[18px]", row.w, row.h)} />
         </div>
       ))}
     </div>
@@ -26,16 +30,15 @@ export function ListSkeleton() {
 export function EmptyState({ title }: { title: string }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-      <div className="relative mb-5">
-        <span className="absolute inset-0 rounded-full bg-accent/30 blur-2xl" />
-        <span className="relative flex size-16 items-center justify-center rounded-3xl bg-elevated ring-1 ring-line-strong">
-          <MessageCircleDashed className="size-7 text-accent" />
+      <div className="tg-glass max-w-xs rounded-[22px] px-6 py-7">
+        <span className="mx-auto mb-3.5 flex size-12 items-center justify-center rounded-full bg-accent-subtle text-accent-text">
+          <MessageCircleDashed className="size-6" aria-hidden="true" />
         </span>
+        <h2 className="text-base font-semibold tracking-tight text-ink">No messages in {title} yet</h2>
+        <p className="mt-1.5 text-sm leading-relaxed text-muted">
+          Send a message, record a voice note, or drop any file up to 500&nbsp;MB to start chatting.
+        </p>
       </div>
-      <h2 className="text-lg font-semibold tracking-tight">It&apos;s quiet in {title}</h2>
-      <p className="mt-1.5 max-w-xs text-sm text-muted">
-        Say hi, or drop a photo, voice note, video or any file up to 500 MB.
-      </p>
     </div>
   );
 }
@@ -43,14 +46,16 @@ export function EmptyState({ title }: { title: string }) {
 export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-6 text-center">
-      <span className="mb-4 flex size-14 items-center justify-center rounded-3xl bg-danger/10 ring-1 ring-danger/30">
-        <WifiOff className="size-6 text-danger" />
-      </span>
-      <h2 className="text-lg font-semibold">Couldn&apos;t load messages</h2>
-      <p className="mt-1 max-w-xs text-sm text-muted">{message}</p>
-      <Button className="mt-5" onClick={onRetry}>
-        <RotateCw className="size-4" /> Try again
-      </Button>
+      <div className="tg-glass max-w-xs rounded-[22px] px-6 py-7">
+        <span className="mx-auto mb-3.5 flex size-12 items-center justify-center rounded-full bg-danger-subtle text-danger">
+          <WifiOff className="size-5" aria-hidden="true" />
+        </span>
+        <h2 className="text-base font-semibold text-ink">Couldn&apos;t load messages</h2>
+        <p className="mt-1 text-sm text-muted">{message}</p>
+        <Button variant="primary" size="sm" className="mt-4" onClick={onRetry}>
+          <RotateCw className="size-3.5" aria-hidden="true" /> Try again
+        </Button>
+      </div>
     </div>
   );
 }

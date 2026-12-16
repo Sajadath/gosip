@@ -1,17 +1,17 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDownToLine, Copy, Link2, Plus, Reply, RotateCw, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Copy, Link2, Pencil, Pin, Plus, Reply, RotateCw, Trash2 } from "lucide-react";
 import { ContextMenu, DropdownMenu } from "radix-ui";
 import type { ReactNode } from "react";
 import { sileo } from "sileo";
 import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
-import { useIdentity } from "@/features/identity/store";
+import { useAuth } from "@/features/auth/store";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatFullDateTime } from "@/lib/format";
 import type { Message, Room } from "@/shared/chat";
-import { downloadUrl } from "../api";
+import { downloadUrl, roomsApi } from "../api";
 import { removeMessage } from "../cache";
 import { useSend } from "../hooks/useMessageActions";
 import { hasReacted, useToggleReaction } from "../hooks/useReactions";
@@ -38,24 +38,60 @@ function triggerDownload(url: string, fileName: string) {
 
 export function useMessageMenuActions(room: Room, message: Message): MenuAction[] {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const roomInfo = useRoomUi((state) => state.roomInfo);
   const send = useSend(room);
   const actions: MenuAction[] = [];
   const delivered = !message.status;
   const attachment = message.attachment;
 
+  const isMine = !!user?.id && message.sender.id === user.id;
+  const isStaff = roomInfo?.myRole === "owner" || roomInfo?.myRole === "admin";
+  const canPin =
+    delivered &&
+    (roomInfo?.kind === "saved" || roomInfo?.kind === "dm" || (roomInfo?.kind === "group" && isStaff));
+  const isPinned = roomInfo?.pinnedMessage?.id === message.id;
+  const canDelete = message.status === "failed" || (message.status !== "sending" && (isMine || isStaff));
+
   if (delivered) {
     actions.push({
       key: "reply",
       label: "Reply",
-      icon: <Reply />,
+      icon: <Reply aria-hidden="true" />,
       onSelect: () => useComposer.getState().setReplyTo(room, message),
+    });
+  }
+  if (delivered && isMine && message.text && !message.stream) {
+    actions.push({
+      key: "edit",
+      label: "Edit",
+      icon: <Pencil aria-hidden="true" />,
+      onSelect: () => useComposer.getState().setEditing(room, message),
+    });
+  }
+  if (canPin) {
+    actions.push({
+      key: "pin",
+      label: isPinned ? "Unpin" : "Pin message",
+      icon: <Pin aria-hidden="true" />,
+      onSelect: async () => {
+        try {
+          const { room: updated } = await roomsApi.update(room, {
+            pinnedMessageId: isPinned ? null : message.id,
+          });
+          useRoomUi.getState().setRoomInfo(updated);
+          sileo.success({ title: isPinned ? "Message unpinned" : "Message pinned" });
+        } catch (error) {
+          sileo.error({ title: "Couldn't update pin", description: (error as Error).message });
+        }
+      },
     });
   }
   if (message.text) {
     actions.push({
       key: "copy",
       label: "Copy text",
-      icon: <Copy />,
+      icon: <Copy aria-hidden="true" />,
       onSelect: async () => {
         if (await copyText(message.text)) sileo.success({ title: "Copied to clipboard" });
         else sileo.error({ title: "Couldn't access the clipboard" });
@@ -67,13 +103,13 @@ export function useMessageMenuActions(room: Room, message: Message): MenuAction[
       {
         key: "download",
         label: "Download",
-        icon: <ArrowDownToLine />,
+        icon: <ArrowDownToLine aria-hidden="true" />,
         onSelect: () => triggerDownload(attachment.url, attachment.fileName),
       },
       {
         key: "copy-link",
         label: "Copy file link",
-        icon: <Link2 />,
+        icon: <Link2 aria-hidden="true" />,
         onSelect: async () => {
           const ok = await copyText(new URL(attachment.url, window.location.href).href);
           if (ok) sileo.success({ title: "Link copied" });
@@ -85,18 +121,18 @@ export function useMessageMenuActions(room: Room, message: Message): MenuAction[
     actions.push({
       key: "retry",
       label: "Try again",
-      icon: <RotateCw />,
+      icon: <RotateCw aria-hidden="true" />,
       onSelect: () => {
         removeMessage(queryClient, room, message.id);
         send({ id: message.id, text: message.text, replyTo: message.replyTo });
       },
     });
   }
-  if (message.status !== "sending") {
+  if (canDelete) {
     actions.push({
       key: "delete",
       label: message.status === "failed" ? "Discard" : "Delete",
-      icon: <Trash2 />,
+      icon: <Trash2 aria-hidden="true" />,
       danger: true,
       onSelect: () =>
         message.status === "failed"
@@ -111,7 +147,7 @@ type Primitives = typeof ContextMenu | typeof DropdownMenu;
 
 function ReactionRow({ room, message, Menu }: { room: Room; message: Message; Menu: typeof DropdownMenu }) {
   const react = useToggleReaction(room);
-  const clientId = useIdentity((state) => state.clientId);
+  const { user } = useAuth();
   const emojis = useQuickReactions();
   return (
     <>
@@ -122,8 +158,8 @@ function ReactionRow({ room, message, Menu }: { room: Room; message: Message; Me
             aria-label={`React with ${emoji}`}
             onSelect={() => react(message, emoji)}
             className={cn(
-              "flex size-10 cursor-pointer select-none items-center justify-center rounded-full text-[24px] leading-none outline-none transition-transform data-[highlighted]:scale-110 data-[highlighted]:bg-white/[0.08]",
-              hasReacted(message, emoji, clientId) && "bg-accent/20",
+              "flex size-9 cursor-pointer select-none items-center justify-center rounded-full text-[22px] leading-none outline-none transition-transform duration-100 data-[highlighted]:scale-110 data-[highlighted]:bg-raised",
+              user && hasReacted(message, emoji, user.id) && "bg-accent-subtle",
             )}
           >
             {emoji}
@@ -132,9 +168,9 @@ function ReactionRow({ room, message, Menu }: { room: Room; message: Message; Me
         <Menu.Item
           aria-label="More reactions"
           onSelect={() => window.setTimeout(() => useRoomUi.getState().openPicker(message), 0)}
-          className="flex size-9 cursor-pointer items-center justify-center rounded-full bg-white/[0.06] text-muted outline-none data-[highlighted]:bg-white/[0.12] data-[highlighted]:text-ink"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-raised text-muted outline-none data-[highlighted]:text-ink"
         >
-          <Plus className="size-4" />
+          <Plus className="size-4" aria-hidden="true" />
         </Menu.Item>
       </div>
       <Menu.Separator className={menuSeparatorClass} />
@@ -150,7 +186,7 @@ function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Me
   return (
     <>
       {!message.status && <ReactionRow room={room} message={message} Menu={Menu} />}
-      <Menu.Label className="px-3 pb-1.5 pt-1 text-[11px] font-medium text-subtle">
+      <Menu.Label className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-subtle">
         {formatFullDateTime(message.createdAt)}
       </Menu.Label>
       {regular.map((action) => (
@@ -170,7 +206,6 @@ function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Me
   );
 }
 
-/** Right-click on desktop, long-press on touch. */
 export function MessageContextMenu({
   room,
   message,

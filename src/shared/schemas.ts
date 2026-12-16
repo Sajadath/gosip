@@ -3,11 +3,61 @@ import { LIMITS } from "./chat";
 
 export const idSchema = z.string().regex(/^[A-Za-z0-9_-]{6,64}$/, "Invalid id");
 
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform((value) => value.replace(/^@+/, ""))
+  .pipe(
+    z
+      .string()
+      .min(LIMITS.minUsernameLength, `Username must be at least ${LIMITS.minUsernameLength} characters`)
+      .max(LIMITS.maxUsernameLength, `Username must be at most ${LIMITS.maxUsernameLength} characters`)
+      .regex(/^[a-z][a-z0-9_]*$/, "Username must start with a letter and use only letters, numbers, or _"),
+  );
+
 export const nameSchema = z
   .string()
   .trim()
   .min(1, "Name is required")
   .max(LIMITS.maxNameLength, `Name must be at most ${LIMITS.maxNameLength} characters`);
+
+export const bioSchema = z
+  .string()
+  .trim()
+  .max(LIMITS.maxBioLength, `Bio must be at most ${LIMITS.maxBioLength} characters`);
+
+export const passwordSchema = z
+  .string()
+  .min(LIMITS.minPasswordLength, `Password must be at least ${LIMITS.minPasswordLength} characters`)
+  .max(LIMITS.maxPasswordLength, `Password must be at most ${LIMITS.maxPasswordLength} characters`);
+
+export const registerSchema = z.object({
+  username: usernameSchema,
+  displayName: nameSchema,
+  password: passwordSchema,
+  bio: bioSchema.optional().default(""),
+});
+
+export const loginSchema = z.object({
+  username: z.string().trim().min(1, "Username is required").max(64),
+  password: z.string().min(1, "Password is required").max(LIMITS.maxPasswordLength),
+});
+
+export const updateProfileSchema = z.object({
+  displayName: nameSchema.optional(),
+  username: usernameSchema.optional(),
+  bio: bioSchema.optional(),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required").max(LIMITS.maxPasswordLength),
+  newPassword: passwordSchema,
+});
+
+export const deleteAccountSchema = z.object({
+  password: z.string().min(1, "Password is required").max(LIMITS.maxPasswordLength),
+});
 
 export const createMessageSchema = z.object({
   id: idSchema.optional(),
@@ -15,11 +65,16 @@ export const createMessageSchema = z.object({
     .string()
     .max(LIMITS.maxTextLength, `Message must be at most ${LIMITS.maxTextLength} characters`)
     .refine((value) => value.trim().length > 0, "Message cannot be empty"),
-  name: nameSchema,
-  senderId: idSchema.optional(),
   replyToId: idSchema.optional(),
 });
 export type CreateMessageInput = z.infer<typeof createMessageSchema>;
+
+export const editMessageSchema = z.object({
+  text: z
+    .string()
+    .max(LIMITS.maxTextLength, `Message must be at most ${LIMITS.maxTextLength} characters`)
+    .refine((value) => value.trim().length > 0, "Message cannot be empty"),
+});
 
 const waveformSchema = z
   .string()
@@ -37,8 +92,6 @@ const waveformSchema = z
 export const uploadFieldsSchema = z.object({
   id: idSchema.optional(),
   text: z.string().max(LIMITS.maxTextLength).optional().default(""),
-  name: nameSchema.catch("Anonymous"),
-  senderId: idSchema.optional().catch(undefined),
   replyToId: idSchema.optional().catch(undefined),
   voice: z
     .enum(["1"])
@@ -50,8 +103,6 @@ export const uploadFieldsSchema = z.object({
 });
 
 export const typingSchema = z.object({
-  clientId: idSchema,
-  name: nameSchema,
   activity: z.enum(["typing", "recording"]).catch("typing"),
 });
 
@@ -64,10 +115,50 @@ export const createRoomSchema = z.object({
   title: z
     .string()
     .trim()
-    .max(LIMITS.maxRoomTitleLength, `Room names can be up to ${LIMITS.maxRoomTitleLength} characters`)
+    .min(1, "Group name is required")
+    .max(LIMITS.maxRoomTitleLength, `Group name can be up to ${LIMITS.maxRoomTitleLength} characters`),
+  description: z
+    .string()
+    .trim()
+    .max(LIMITS.maxRoomDescriptionLength, `Description can be up to ${LIMITS.maxRoomDescriptionLength} characters`)
+    .optional()
+    .default(""),
+  memberUsernames: z.array(usernameSchema).max(50).optional().default([]),
+});
+
+export const updateRoomSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, "Group name cannot be empty")
+    .max(LIMITS.maxRoomTitleLength, `Group name can be up to ${LIMITS.maxRoomTitleLength} characters`)
     .optional(),
-  clientId: idSchema,
-  name: nameSchema,
+  description: z
+    .string()
+    .trim()
+    .max(LIMITS.maxRoomDescriptionLength, `Description can be up to ${LIMITS.maxRoomDescriptionLength} characters`)
+    .optional(),
+  pinnedMessageId: z.string().nullable().optional(),
+  resetInviteCode: z.boolean().optional(),
+});
+
+export const createDmSchema = z.object({
+  username: usernameSchema.optional(),
+  userId: idSchema.optional(),
+}).refine((value) => !!value.username || !!value.userId, "Provide a username or userId");
+
+export const addMemberSchema = z.object({
+  username: usernameSchema.optional(),
+  userId: idSchema.optional(),
+}).refine((value) => !!value.username || !!value.userId, "Provide a username or userId");
+
+export const updateMemberRoleSchema = z.object({
+  role: z.enum(["admin", "member"]),
+});
+
+export const kickMemberSchema = z.object({
+  ban: z.boolean().optional().default(false),
+  reason: z.string().trim().max(160).optional().default(""),
 });
 
 const EMOJI_CHARS = /^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\u20e3]+$/u;
@@ -81,6 +172,53 @@ export const emojiSchema = z
 
 export const reactionSchema = z.object({
   emoji: emojiSchema,
-  clientId: idSchema,
-  name: nameSchema,
 });
+
+export const startStreamSchema = z.object({
+  peerId: idSchema,
+  title: z.string().trim().max(80).optional().default(""),
+  hasAudio: z.boolean().optional().default(true),
+});
+
+export const updateStreamSchema = z.object({
+  streamId: idSchema,
+  title: z.string().trim().max(80).optional(),
+  hasAudio: z.boolean().optional(),
+});
+
+export const stopStreamSchema = z.object({
+  streamId: idSchema,
+});
+
+export const joinStreamSchema = z.object({
+  streamId: idSchema,
+  peerId: idSchema,
+});
+
+export const streamSignalSchema = z.object({
+  streamId: idSchema,
+  fromPeerId: idSchema,
+  toPeerId: idSchema,
+  signal: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("viewer-join") }),
+    z.object({ kind: z.literal("viewer-leave") }),
+    z.object({
+      kind: z.literal("offer"),
+      sdp: z.object({ type: z.literal("offer"), sdp: z.string().max(200_000).optional() }),
+    }),
+    z.object({
+      kind: z.literal("answer"),
+      sdp: z.object({ type: z.literal("answer"), sdp: z.string().max(200_000).optional() }),
+    }),
+    z.object({
+      kind: z.literal("ice"),
+      candidate: z.object({
+        candidate: z.string().max(8_000).optional(),
+        sdpMid: z.string().nullable().optional(),
+        sdpMLineIndex: z.number().nullable().optional(),
+        usernameFragment: z.string().nullable().optional(),
+      }),
+    }),
+  ]),
+});
+

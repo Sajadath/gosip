@@ -16,6 +16,9 @@ export interface UploadItem {
   previewUrl?: string;
   status: UploadStatus;
   progress: number;
+  loadedBytes: number;
+  totalBytes: number;
+  speedBps: number;
   error?: string;
   voice?: { duration: number; waveform: number[] };
 }
@@ -56,6 +59,9 @@ export const useUploads = create<UploadState>((set, get) => ({
           replyTo: index === 0 ? options.replyTo : undefined,
           status: "queued" as const,
           progress: 0,
+          loadedBytes: 0,
+          totalBytes: staged.file.size,
+          speedBps: 0,
         })),
       ],
     })),
@@ -64,7 +70,18 @@ export const useUploads = create<UploadState>((set, get) => ({
     set((state) => ({
       items: [
         ...state.items,
-        { id, room, file, replyTo, voice: { duration, waveform }, status: "queued" as const, progress: 0 },
+        {
+          id,
+          room,
+          file,
+          replyTo,
+          voice: { duration, waveform },
+          status: "queued" as const,
+          progress: 0,
+          loadedBytes: 0,
+          totalBytes: file.size,
+          speedBps: 0,
+        },
       ],
     })),
 
@@ -74,7 +91,6 @@ export const useUploads = create<UploadState>((set, get) => ({
   remove: (id) => {
     const item = get().items.find((entry) => entry.id === id);
     if (!item) return;
-    // Let the freshly rendered server image take over before dropping the local preview.
     if (item.previewUrl) setTimeout(() => URL.revokeObjectURL(item.previewUrl!), 10_000);
     aborters.delete(id);
     set((state) => ({ items: state.items.filter((entry) => entry.id !== id) }));
@@ -85,5 +101,12 @@ export const useUploads = create<UploadState>((set, get) => ({
     get().remove(id);
   },
 
-  retry: (id) => get().update(id, { status: "queued", progress: 0, error: undefined }),
+  retry: (id) =>
+    get().update(id, {
+      status: "queued",
+      progress: 0,
+      loadedBytes: 0,
+      speedBps: 0,
+      error: undefined,
+    }),
 }));

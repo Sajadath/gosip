@@ -1,72 +1,240 @@
 "use client";
 
-import { Lock, Sparkles } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Camera, Check, Search, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
-import { useIdentity } from "@/features/identity/store";
-import { roomsApi } from "@/features/chat/api";
-import { LIMITS } from "@/shared/chat";
-import { useRecentRooms } from "./store";
+import { Spinner } from "@/components/ui/Spinner";
+import { ApiError, roomsApi, usersApi } from "@/features/chat/api";
+import { useAuth } from "@/features/auth/store";
+import { useCoarsePointer } from "@/hooks/useMediaQuery";
+import { cn } from "@/lib/cn";
+import { LIMITS, type UserPublic } from "@/shared/chat";
 
 export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const name = useIdentity((state) => state.name);
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const coarsePointer = useCoarsePointer();
   const router = useRouter();
+  const fileRef = useRef<HTMLInputElement>(null);
+
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [memberQuery, setMemberQuery] = useState("");
+  const [selectedUsers, setSelectedUsers] = useState<UserPublic[]>([]);
   const [pending, setPending] = useState(false);
+
+  const searchQuery = useQuery({
+    queryKey: ["users", "search", memberQuery],
+    queryFn: () => usersApi.search(memberQuery),
+    enabled: open,
+    staleTime: 10_000,
+  });
+
+  const reset = () => {
+    setTitle("");
+    setDescription("");
+    setMemberQuery("");
+    setSelectedUsers([]);
+    if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    setAvatarFile(null);
+    setAvatarPreview(null);
+  };
+
+  const toggleUser = (candidate: UserPublic) => {
+    setSelectedUsers((prev) =>
+      prev.some((u) => u.id === candidate.id) ? prev.filter((u) => u.id !== candidate.id) : [...prev, candidate],
+    );
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending) return;
+    if (pending || !title.trim()) return;
     setPending(true);
-    const { clientId } = useIdentity.getState();
     try {
-      const { room } = await sileo.promise(roomsApi.create({ title: title.trim() || undefined, clientId, name }), {
-        loading: { title: "Creating your room…" },
-        success: ({ room }) => ({ title: "Room ready", description: `Share the code ${room.id} to invite people.` }),
-        error: (error) => ({ title: "Couldn't create the room", description: (error as Error).message }),
+      const { room } = await roomsApi.create({
+        title: title.trim(),
+        description: description.trim(),
+        memberUsernames: selectedUsers.map((u) => u.username),
       });
-      useRecentRooms.getState().remember(room);
+
+      if (avatarFile) {
+        const { promise } = roomsApi.uploadAvatar(room.id, avatarFile);
+        await promise.catch(() => undefined);
+      }
+
+      await queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      sileo.success({
+        title: `Created "${room.title}"`,
+        description: room.inviteCode ? `Invite code: ${room.inviteCode}` : undefined,
+      });
       onOpenChange(false);
-      setTitle("");
-      router.push(`${room.href}?invite=1`);
-    } catch {
-      // surfaced by the promise toast
+      reset();
+      router.push(room.href);
+    } catch (err) {
+      sileo.error({ title: "Couldn't create group", description: err instanceof ApiError ? err.message : undefined });
     } finally {
       setPending(false);
     }
   };
 
+  const candidates = (searchQuery.data?.users ?? []).filter((u) => u.id !== user?.id);
+
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!next) reset();
+        onOpenChange(next);
+      }}
       title={
         <span className="flex items-center gap-2">
-          <Lock className="size-4 text-accent" /> New private room
+          <Users className="size-4 text-accent-text" aria-hidden="true" /> New group
         </span>
       }
-      description="Only people with the room code or link can join. You'll get a code to share right after."
+      description="Create a group with photo, invite link, and member controls."
+      className="max-w-[440px]"
     >
       <form onSubmit={submit} className="space-y-4">
-        <label className="block">
-          <span className="mb-1.5 block text-xs font-medium text-muted">Room name (optional)</span>
+        <div className="flex items-center gap-3.5">
           <input
-            autoFocus
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            maxLength={LIMITS.maxRoomTitleLength}
-            dir="auto"
-            placeholder={name ? `${name}'s room` : "Weekend plans"}
-            className="h-11 w-full rounded-2xl bg-white/[0.05] px-3.5 text-[15px] outline-none ring-1 ring-inset ring-line-strong transition placeholder:text-subtle focus:bg-white/[0.07] focus:ring-accent/50"
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+              setAvatarFile(file);
+              setAvatarPreview(URL.createObjectURL(file));
+              e.target.value = "";
+            }}
           />
-        </label>
-        <Button type="submit" variant="primary" size="lg" className="w-full" disabled={pending || !name}>
-          <Sparkles className="size-4" />
-          {pending ? "Creating…" : "Create room"}
-        </Button>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            aria-label="Choose group photo"
+            className="group relative flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-subtle text-accent-text ring-1 ring-inset ring-line transition-colors hover:bg-accent/25"
+          >
+            {avatarPreview ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={avatarPreview} alt="" className="size-full object-cover" />
+            ) : (
+              <Camera className="size-5" aria-hidden="true" />
+            )}
+            <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white opacity-0 transition-opacity group-hover:opacity-100">
+              <Camera className="size-4" aria-hidden="true" />
+            </span>
+          </button>
+
+          <div className="min-w-0 flex-1 space-y-2">
+            <input
+              name="roomTitle"
+              autoFocus={!coarsePointer}
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              maxLength={LIMITS.maxRoomTitleLength}
+              dir="auto"
+              autoComplete="off"
+              required
+              placeholder="Group name"
+              className="h-10 w-full rounded-full bg-input-pill px-4 text-sm text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-2 focus:ring-accent"
+            />
+            <input
+              name="roomDescription"
+              value={description}
+              onChange={(event) => setDescription(event.target.value)}
+              maxLength={LIMITS.maxRoomDescriptionLength}
+              dir="auto"
+              autoComplete="off"
+              placeholder="Description (optional)"
+              className="h-9 w-full rounded-full bg-input-pill px-4 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-2 focus:ring-accent"
+            />
+          </div>
+        </div>
+
+        {/* Add members picker */}
+        <div className="space-y-2">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3.5 size-3.5 text-subtle" aria-hidden="true" />
+            <input
+              type="search"
+              value={memberQuery}
+              onChange={(e) => setMemberQuery(e.target.value)}
+              placeholder="Add members by @username or name…"
+              className="h-9 w-full rounded-full bg-input-pill pl-9 pr-4 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent"
+            />
+          </div>
+
+          {selectedUsers.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {selectedUsers.map((u) => (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => toggleUser(u)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-accent-subtle py-0.5 pl-1 pr-2 text-xs font-medium text-accent-text hover:bg-accent/25"
+                >
+                  <Avatar name={u.displayName} src={u.avatarUrl} className="size-5 text-[9px]" />
+                  <span>{u.displayName}</span>
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {candidates.length > 0 && (
+            <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-[16px] bg-input-pill p-1.5">
+              {candidates.map((u) => {
+                const picked = selectedUsers.some((s) => s.id === u.id);
+                return (
+                  <li key={u.id}>
+                    <button
+                      type="button"
+                      onClick={() => toggleUser(u)}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors",
+                        picked ? "bg-accent-subtle" : "hover:bg-raised/80",
+                      )}
+                    >
+                      <Avatar name={u.displayName} src={u.avatarUrl} className="size-8 text-[11px]" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold text-ink" dir="auto">
+                          {u.displayName}
+                        </span>
+                        <span className="block truncate text-[11px] text-subtle">@{u.username}</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "flex size-5 items-center justify-center rounded-full border transition-colors",
+                          picked ? "border-accent bg-accent text-accent-ink" : "border-line-strong",
+                        )}
+                      >
+                        {picked && <Check className="size-3" aria-hidden="true" />}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="submit" variant="primary" disabled={pending || !title.trim()}>
+            {pending ? <Spinner className="size-4" /> : "Create group"}
+          </Button>
+        </div>
       </form>
     </Dialog>
   );

@@ -18,8 +18,8 @@ export function Tip({
       <Tooltip.Portal>
         <Tooltip.Content
           side={side}
-          sideOffset={8}
-          className="z-[200] rounded-lg bg-raised px-2.5 py-1.5 text-xs font-medium text-ink shadow-xl ring-1 ring-line-strong data-[state=closed]:animate-fade-out data-[state=delayed-open]:animate-pop-in"
+          sideOffset={6}
+          className="z-[200] rounded-md bg-ink px-2 py-1 text-xs font-medium text-canvas shadow-md data-[state=closed]:animate-fade-out data-[state=delayed-open]:animate-pop-in"
         >
           {label}
         </Tooltip.Content>

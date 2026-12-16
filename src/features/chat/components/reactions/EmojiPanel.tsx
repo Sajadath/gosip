@@ -8,11 +8,13 @@ export function EmojiPanel({
   onSelect,
   autoFocus,
   columns = 8,
+  emptyHint = "Pick an emoji",
   className,
 }: {
   onSelect: (emoji: string) => void;
   autoFocus?: boolean;
   columns?: number;
+  emptyHint?: string;
   className?: string;
 }) {
   return (
@@ -20,20 +22,21 @@ export function EmojiPanel({
       onEmojiSelect={({ emoji }) => onSelect(emoji)}
       columns={columns}
       emojibaseUrl="/emojibase"
-      className={cn("isolate flex h-[22rem] w-fit flex-col", className)}
+      className={cn("isolate flex h-[22rem] w-fit flex-col bg-elevated/95", className)}
     >
-      <div className="flex items-center gap-1.5 p-2 pb-1">
+      <div className="flex items-center gap-1.5 border-b border-line p-2">
         <EmojiPicker.Search
           autoFocus={autoFocus}
-          placeholder="Search emoji"
-          className="h-9 min-w-0 flex-1 rounded-xl bg-white/[0.06] px-3 text-sm outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent/40"
+          placeholder="Search emoji…"
+          aria-label="Search emoji"
+          className="h-9 min-w-0 flex-1 rounded-full bg-input-pill px-3.5 text-sm text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:bg-surface focus:ring-accent"
         />
         <EmojiPicker.SkinToneSelector
           aria-label="Change skin tone"
-          className="flex size-9 shrink-0 items-center justify-center rounded-xl text-lg transition hover:bg-white/[0.08]"
+          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-lg transition-colors hover:bg-raised"
         />
       </div>
-      <EmojiPicker.Viewport className="relative flex-1 outline-none [scrollbar-width:thin]">
+      <EmojiPicker.Viewport className="relative flex-1 outline-none">
         <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-muted">
           <Spinner className="size-5" />
         </EmojiPicker.Loading>
@@ -44,7 +47,7 @@ export function EmojiPanel({
           className="select-none pb-2"
           components={{
             CategoryHeader: ({ category, ...props }) => (
-              <div {...props} className="bg-elevated px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-wider text-subtle">
+              <div {...props} className="bg-elevated px-3 pb-1 pt-2.5 text-xs font-medium text-subtle">
                 {category.label}
               </div>
             ),
@@ -56,7 +59,7 @@ export function EmojiPanel({
             Emoji: ({ emoji, ...props }) => (
               <button
                 {...props}
-                className="flex size-9 items-center justify-center rounded-xl text-[22px] transition-transform data-[active]:scale-110 data-[active]:bg-white/[0.08]"
+                className="flex size-9 items-center justify-center rounded-lg text-[21px] transition-transform duration-100 data-[active]:scale-110 data-[active]:bg-raised"
               >
                 {emoji.emoji}
               </button>
@@ -69,11 +72,11 @@ export function EmojiPanel({
           <div className="flex h-9 items-center gap-2 border-t border-line px-3 text-xs text-muted">
             {emoji ? (
               <>
-                <span className="text-lg">{emoji.emoji}</span>
+                <span className="text-base">{emoji.emoji}</span>
                 <span className="truncate capitalize">{emoji.label}</span>
               </>
             ) : (
-              "Pick a reaction"
+              emptyHint
             )}
           </div>
         )}

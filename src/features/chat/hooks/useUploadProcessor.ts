@@ -4,12 +4,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { sileo } from "sileo";
 import type { Room } from "@/shared/chat";
-import { useIdentity } from "@/features/identity/store";
 import { chatApi } from "../api";
 import { upsertMessage } from "../cache";
 import { clearAborter, registerAborter, useUploads } from "../stores/uploads";
 
-/** Uploads queued files for the room one at a time. */
+/** Uploads queued files for the room one at a time with real byte/speed progress. */
 export function useUploadProcessor(room: Room) {
   const queryClient = useQueryClient();
   const next = useUploads((state) =>
@@ -22,23 +21,26 @@ export function useUploadProcessor(room: Room) {
     if (!next || started.has(next.id)) return;
     started.add(next.id);
     const { update, remove } = useUploads.getState();
-    const { name, clientId } = useIdentity.getState();
 
-    update(next.id, { status: "uploading", progress: 0 });
+    update(next.id, { status: "uploading", progress: 0, loadedBytes: 0, totalBytes: next.file.size, speedBps: 0 });
     const { promise, abort } = chatApi.upload(
       room,
       next.file,
       {
         id: next.id,
-        name,
-        senderId: clientId,
         text: next.caption,
         replyToId: next.replyTo?.id,
         voice: !!next.voice,
         duration: next.voice?.duration,
         waveform: next.voice?.waveform,
       },
-      (progress) => useUploads.getState().update(next.id, { progress }),
+      ({ fraction, loaded, total, speedBps }) =>
+        useUploads.getState().update(next.id, {
+          progress: fraction,
+          loadedBytes: loaded,
+          totalBytes: total,
+          speedBps,
+        }),
     );
     registerAborter(next.id, abort);
 
@@ -46,6 +48,7 @@ export function useUploadProcessor(room: Room) {
       .then(({ message }) => {
         upsertMessage(queryClient, room, message);
         remove(next.id);
+        void queryClient.invalidateQueries({ queryKey: ["rooms"] });
       })
       .catch((error: Error) => {
         if (error.name === "AbortError") return;
@@ -62,5 +65,4 @@ export function useUploadProcessor(room: Room) {
   }, [next, room, queryClient]);
 }
 
-/** Guards against effects firing twice for the same item (React Strict Mode). */
 const started = new Set<string>();

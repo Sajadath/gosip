@@ -50,33 +50,33 @@ export function hashString(value: string) {
 }
 
 const SENDER_COLORS = [
-  "text-emerald-300",
-  "text-sky-300",
-  "text-violet-300",
-  "text-amber-300",
-  "text-rose-300",
-  "text-teal-300",
-  "text-fuchsia-300",
-  "text-orange-300",
+  "text-[var(--sender-0)]",
+  "text-[var(--sender-1)]",
+  "text-[var(--sender-2)]",
+  "text-[var(--sender-3)]",
+  "text-[var(--sender-4)]",
+  "text-[var(--sender-5)]",
+  "text-[var(--sender-6)]",
+  "text-[var(--sender-7)]",
 ];
 
-const AVATAR_GRADIENTS = [
-  "from-emerald-400 to-teal-600",
-  "from-sky-400 to-indigo-600",
-  "from-violet-400 to-purple-700",
-  "from-amber-300 to-orange-600",
-  "from-rose-400 to-pink-700",
-  "from-teal-300 to-cyan-600",
-  "from-fuchsia-400 to-violet-700",
-  "from-orange-300 to-red-600",
+const AVATAR_TONES = [
+  "from-[#9a86f2] to-[#745fd9]",
+  "from-[#4ea4f5] to-[#2875cc]",
+  "from-[#3ec4b6] to-[#13857b]",
+  "from-[#f29f3d] to-[#c96f12]",
+  "from-[#f06584] to-[#c42f55]",
+  "from-[#47c778] to-[#1c8a4c]",
+  "from-[#e678c4] to-[#b54896]",
+  "from-[#ed7a4c] to-[#bf4c24]",
 ];
 
 export function senderColor(name: string) {
   return SENDER_COLORS[hashString(name) % SENDER_COLORS.length];
 }
 
-export function avatarGradient(name: string) {
-  return AVATAR_GRADIENTS[hashString(name) % AVATAR_GRADIENTS.length];
+export function avatarTone(name: string) {
+  return AVATAR_TONES[hashString(name) % AVATAR_TONES.length];
 }
 
 export function initials(name: string) {

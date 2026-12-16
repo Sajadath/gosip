@@ -1,12 +1,12 @@
-import type { Metadata } from "next";
-import ChatRoom from "@/features/chat/components/ChatRoom";
-import { BUILTIN_ROOMS } from "@/shared/chat";
+import { redirect } from "next/navigation";
+import { getSession } from "@/server/auth";
+import { ensureSavedRoom } from "@/server/rooms";
 
-export const metadata: Metadata = {
-  title: "Private space",
-  robots: { index: false, follow: false },
-};
+export const dynamic = "force-dynamic";
 
-export default function PrivateChatPage() {
-  return <ChatRoom room={BUILTIN_ROOMS.private} />;
+export default async function SavedRedirectPage() {
+  const ctx = await getSession();
+  if (!ctx) redirect("/auth?next=/mine");
+  const saved = await ensureSavedRoom(ctx.user.id);
+  redirect(saved.href);
 }

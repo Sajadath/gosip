@@ -1,15 +1,17 @@
 "use client";
 
+import { X } from "lucide-react";
 import { AlertDialog, Dialog as RadixDialog } from "radix-ui";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { Button } from "./Button";
+import { IconButton } from "./IconButton";
 
 const overlayClass =
-  "fixed inset-0 z-[100] bg-black/60 backdrop-blur-md data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out";
+  "fixed inset-0 z-[100] bg-scrim backdrop-blur-[3px] data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out";
 
 const contentClass =
-  "fixed left-1/2 top-1/2 z-[101] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-elevated p-6 shadow-[0_32px_80px_-16px_rgb(0_0_0/0.8)] ring-1 ring-line-strong outline-none data-[state=open]:animate-sheet-in data-[state=closed]:animate-pop-out";
+  "tg-island fixed left-1/2 top-1/2 z-[101] w-[calc(100vw-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 overscroll-contain rounded-[22px] p-5 outline-none data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out";
 
 export function Dialog({
   open,
@@ -38,7 +40,16 @@ export function Dialog({
           onPointerDownOutside={(event) => !dismissible && event.preventDefault()}
           onInteractOutside={(event) => !dismissible && event.preventDefault()}
         >
-          <RadixDialog.Title className="text-lg font-semibold tracking-tight">{title}</RadixDialog.Title>
+          <div className="flex items-start justify-between gap-3">
+            <RadixDialog.Title className="text-base font-semibold tracking-tight text-ink">{title}</RadixDialog.Title>
+            {dismissible && (
+              <RadixDialog.Close asChild>
+                <IconButton label="Close" size="icon-sm" tooltip={false} className="-mr-1 -mt-1">
+                  <X aria-hidden="true" />
+                </IconButton>
+              </RadixDialog.Close>
+            )}
+          </div>
           {description ? (
             <RadixDialog.Description className="mt-1.5 text-sm leading-relaxed text-muted">
               {description}
@@ -46,7 +57,7 @@ export function Dialog({
           ) : (
             <RadixDialog.Description className="sr-only">{title}</RadixDialog.Description>
           )}
-          <div className="mt-5">{children}</div>
+          <div className="mt-4">{children}</div>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>
@@ -75,11 +86,11 @@ export function ConfirmDialog({
       <AlertDialog.Portal>
         <AlertDialog.Overlay className={overlayClass} />
         <AlertDialog.Content className={contentClass}>
-          <AlertDialog.Title className="text-lg font-semibold tracking-tight">{title}</AlertDialog.Title>
+          <AlertDialog.Title className="text-base font-semibold tracking-tight text-ink">{title}</AlertDialog.Title>
           <AlertDialog.Description className="mt-1.5 text-sm leading-relaxed text-muted">
             {description}
           </AlertDialog.Description>
-          <div className="mt-6 flex justify-end gap-2">
+          <div className="mt-5 flex justify-end gap-2">
             <AlertDialog.Cancel asChild>
               <Button variant="ghost">Cancel</Button>
             </AlertDialog.Cancel>

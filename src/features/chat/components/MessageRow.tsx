@@ -1,30 +1,13 @@
 "use client";
 
-import {
-  AlertCircle,
-  Check,
-  Clock3,
-  MoreHorizontal,
-  Reply,
-  SmilePlus,
-} from "lucide-react";
-import {
-  motion,
-  useMotionValue,
-  useTransform,
-  type PanInfo,
-} from "motion/react";
+import { AlertCircle, CheckCheck, Clock3, MoreHorizontal, Reply, SmilePlus } from "lucide-react";
+import { motion, useMotionValue, useTransform, type PanInfo } from "motion/react";
 import { memo, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
 import { vibrate } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
-import {
-  formatDayLabel,
-  formatTime,
-  isEmojiOnly,
-  senderColor,
-} from "@/lib/format";
+import { formatDayLabel, formatTime, isEmojiOnly, senderColor } from "@/lib/format";
 import type { Message, Room } from "@/shared/chat";
 import { useComposer } from "../stores/composer";
 import { useLightbox } from "../stores/lightbox";
@@ -38,53 +21,80 @@ import { ReactionChips } from "./reactions/ReactionChips";
 import { ReactionPopover } from "./reactions/ReactionPopover";
 import { ReplyQuote } from "./ReplyQuote";
 import { RichText } from "./RichText";
+import { StreamCard } from "@/features/stream/StreamCard";
 
 const hoverActionClass =
-  "flex size-8 items-center justify-center rounded-full text-muted transition hover:bg-white/[0.06] hover:text-ink data-[state=open]:bg-white/[0.08] data-[state=open]:text-ink";
+  "flex size-7 items-center justify-center rounded-full text-muted transition-colors duration-100 hover:bg-raised hover:text-ink data-[state=open]:bg-raised data-[state=open]:text-ink";
+
+/** Signature curved Telegram bubble tail on the last message of a sender group. */
+function BubbleTail({ mine }: { mine: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 11 18"
+      className={cn(
+        "pointer-events-none absolute bottom-0 h-[18px] w-[11px]",
+        mine
+          ? "-right-[7px] fill-[var(--bubble-mine)]"
+          : "-left-[7px] -scale-x-100 fill-[var(--bubble-other)]",
+      )}
+    >
+      <path d="M1 0C1 8.5 4.4 14.5 11 18H0V0Z" />
+    </svg>
+  );
+}
 
 export function DaySeparator({ date }: { date: string }) {
   return (
-    <div className="flex justify-center py-3">
-      <span className="rounded-full bg-elevated/80 px-3 py-1 text-[11px] font-medium text-muted ring-1 ring-line backdrop-blur">
+    <div className="flex justify-center py-2.5">
+      <span className="tg-day-pill rounded-full px-3 py-1 text-[12.5px] font-medium shadow-sm">
         {formatDayLabel(date)}
       </span>
     </div>
   );
 }
 
-function StatusIcon({ status }: { status: Message["status"] }) {
-  if (status === "sending")
-    return <Clock3 className="size-3" aria-label="Sending" />;
-  if (status === "failed")
+function StatusIcon({ status, mine }: { status: Message["status"]; mine: boolean }) {
+  if (status === "sending") return <Clock3 className="size-3" aria-label="Sending" />;
+  if (status === "failed") {
     return (
       <AlertCircle
-        className="size-3.5 text-danger"
+        className={cn("size-3.5", mine ? "text-amber-200" : "text-danger")}
         aria-label="Failed to send"
       />
     );
-  return <Check className="size-3.5" aria-label="Sent" />;
+  }
+  return <CheckCheck className="size-3.5" aria-label="Delivered" />;
 }
 
 function Meta({
   message,
   mine,
   overlay,
+  bare,
 }: {
   message: Message;
   mine: boolean;
   overlay?: boolean;
+  bare?: boolean;
 }) {
   return (
     <span
+      dir="ltr"
       className={cn(
         "inline-flex select-none items-center gap-1 whitespace-nowrap text-[11px] tabular-nums leading-none",
         overlay
-          ? "rounded-full bg-black/50 px-2 py-1 text-white/90 backdrop-blur-md"
-          : "text-muted/80",
+          ? "rounded-full bg-black/50 px-2 py-1 text-white/95 backdrop-blur-sm"
+          : bare
+            ? "tg-day-pill rounded-full px-2 py-0.5"
+            : mine
+              ? "text-white/78"
+              : "text-subtle",
       )}
     >
+      {message.editedAt && <span className="italic opacity-85">edited</span>}
       {formatTime(message.createdAt)}
-      {mine && <StatusIcon status={message.status} />}
+      {mine && <StatusIcon status={message.status} mine={mine && !bare && !overlay} />}
     </span>
   );
 }
@@ -102,13 +112,8 @@ function SwipeToReply({
 }) {
   const x = useMotionValue(0);
   const direction = mine ? -1 : 1;
-  const iconOpacity = useTransform(x, (value) =>
-    Math.min(Math.abs(value) / 64, 1),
-  );
-  const iconScale = useTransform(
-    x,
-    (value) => 0.6 + Math.min(Math.abs(value) / 64, 1) * 0.4,
-  );
+  const iconOpacity = useTransform(x, (value) => Math.min(Math.abs(value) / 64, 1));
+  const iconScale = useTransform(x, (value) => 0.6 + Math.min(Math.abs(value) / 64, 1) * 0.4);
 
   if (!enabled) return <>{children}</>;
 
@@ -122,10 +127,10 @@ function SwipeToReply({
   return (
     <div className="relative min-w-0 max-w-full">
       <motion.span
-        aria-hidden
+        aria-hidden="true"
         style={{ opacity: iconOpacity, scale: iconScale }}
         className={cn(
-          "absolute top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-ink",
+          "tg-glass absolute top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-ink",
           mine ? "-right-10" : "-left-10",
         )}
       >
@@ -135,9 +140,7 @@ function SwipeToReply({
         drag="x"
         dragDirectionLock
         dragSnapToOrigin
-        dragConstraints={
-          mine ? { left: -90, right: 0 } : { left: 0, right: 90 }
-        }
+        dragConstraints={mine ? { left: -90, right: 0 } : { left: 0, right: 90 }}
         dragElastic={{ left: mine ? 0.5 : 0, right: mine ? 0 : 0.5 }}
         style={{ x, touchAction: "pan-y" }}
         onDragEnd={onDragEnd}
@@ -170,11 +173,13 @@ function MessageRowImpl({
   onJump,
 }: MessageRowProps) {
   const highlighted = useRoomUi((state) => state.highlightedId === message.id);
-  const { attachment, replyTo, text } = message;
-  const visualMedia =
-    attachment && (attachment.kind === "image" || attachment.kind === "video");
-  const bare = !attachment && !replyTo && isEmojiOnly(text);
+  const { attachment, replyTo, text, stream } = message;
+  const visualMedia = attachment && (attachment.kind === "image" || attachment.kind === "video");
+  const inlineMetaAttachment = !text && attachment && (attachment.kind === "audio" || attachment.kind === "file");
+  const bare = !attachment && !stream && !replyTo && isEmojiOnly(text);
   const showName = !mine && !joinsPrevious;
+  const hasTail = !bare && !joinsNext;
+
   const reply = () => useComposer.getState().setReplyTo(room, message);
   const openImage = () =>
     attachment &&
@@ -188,48 +193,61 @@ function MessageRowImpl({
 
   const corners = mine
     ? cn(
-        "rounded-[22px]",
-        joinsPrevious && "rounded-tr-lg",
-        joinsNext ? "rounded-br-lg" : "rounded-br-md",
+        "rounded-[16px]",
+        joinsPrevious && "rounded-tr-[6px]",
+        joinsNext ? "rounded-br-[6px]" : "rounded-br-[4px]",
       )
     : cn(
-        "rounded-[22px]",
-        joinsPrevious && "rounded-tl-lg",
-        joinsNext ? "rounded-bl-lg" : "rounded-bl-md",
+        "rounded-[16px]",
+        joinsPrevious && "rounded-tl-[6px]",
+        joinsNext ? "rounded-bl-[6px]" : "rounded-bl-[4px]",
       );
 
-  const mediaRadius = cn(
-    "rounded-[18px]",
-    (showName || replyTo) && "rounded-t-[10px]",
-    text && "rounded-b-[10px]",
-  );
+  const mediaRadius = cn("rounded-[12px]", (showName || replyTo) && "rounded-t-[8px]", text && "rounded-b-[8px]");
+  const metaNode = <Meta message={message} mine={mine} />;
 
   const bubble = (
     <div
       data-message-id={message.id}
       className={cn(
-        "bubble-touch relative flex min-w-0 max-w-full flex-col text-[15px] leading-[1.45] transition-[opacity,box-shadow] duration-300",
+        "bubble-touch relative flex min-w-0 max-w-full flex-col text-[15px] leading-[1.4] transition-[opacity,box-shadow] duration-200",
         !bare && corners,
-        !bare &&
-          (mine
-            ? "bg-gradient-to-br from-accent/[0.2] to-accent/[0.1] ring-1 ring-inset ring-accent/20"
-            : "bg-white/[0.065] ring-1 ring-inset ring-white/[0.06]"),
+        !bare && "tg-bubble-shadow",
+        !bare && (mine ? "bg-bubble-mine text-bubble-mine-ink" : "bg-bubble-other text-ink"),
         visualMedia && "p-1",
         highlighted && "animate-highlight",
-        message.status === "sending" && "opacity-75",
+        message.status === "sending" && "animate-pop-in opacity-75",
       )}
     >
-      {showName && (
-        <span
-          className={cn(
-            "truncate px-3 pt-2 text-[13px] font-semibold",
-            visualMedia && "px-2 pt-1 pb-1",
-            senderColor(message.sender.name),
-          )}
-        >
-          {message.sender.name}
-        </span>
-      )}
+      {hasTail && <BubbleTail mine={mine} />}
+
+      {showName &&
+        (message.sender.id ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              useRoomUi.getState().openProfile(message.sender.id!);
+            }}
+            className={cn(
+              "max-w-full truncate px-3 pt-1.5 text-left text-[12.5px] font-semibold leading-tight hover:underline",
+              visualMedia && "px-2 pb-1 pt-1.5",
+              senderColor(message.sender.name),
+            )}
+          >
+            {message.sender.name}
+          </button>
+        ) : (
+          <span
+            className={cn(
+              "truncate px-3 pt-1.5 text-[12.5px] font-semibold leading-tight",
+              visualMedia && "px-2 pb-1 pt-1.5",
+              senderColor(message.sender.name),
+            )}
+          >
+            {message.sender.name}
+          </span>
+        ))}
 
       {replyTo && (
         <div className={cn(visualMedia ? "-mx-0.5 mb-1" : "")}>
@@ -239,11 +257,7 @@ function MessageRowImpl({
 
       {attachment?.kind === "image" && (
         <div className="relative">
-          <ImageAttachment
-            attachment={attachment}
-            onOpen={openImage}
-            className={mediaRadius}
-          />
+          <ImageAttachment attachment={attachment} onOpen={openImage} className={mediaRadius} />
           {!text && (
             <span className="pointer-events-none absolute bottom-2 right-2">
               <Meta message={message} mine={mine} overlay />
@@ -261,75 +275,69 @@ function MessageRowImpl({
           messageId={message.id}
           attachment={attachment}
           sender={message.sender.name}
+          mine={mine}
+          meta={inlineMetaAttachment ? metaNode : undefined}
         />
       )}
       {attachment?.kind === "file" && (
-        <FileAttachment attachment={attachment} />
+        <FileAttachment attachment={attachment} mine={mine} meta={inlineMetaAttachment ? metaNode : undefined} />
       )}
 
-      {text ? (
+      {stream && <StreamCard room={room} message={message} mine={mine} />}
+
+      {!stream && text ? (
         <p
           dir="auto"
           className={cn(
-            "whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
-            bare ? "px-1 text-5xl leading-tight" : "px-3 pb-2",
-            !bare && (showName && !attachment && !replyTo ? "pt-0.5" : "pt-2"),
+            "flow-root whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
+            bare ? "px-1 text-5xl leading-tight" : "px-3 pb-1.5",
+            !bare && (showName && !attachment && !replyTo ? "pt-0.5" : "pt-1.5"),
             visualMedia && "px-2 pb-1.5",
           )}
         >
-          <RichText text={text} />
-          <span
-            className={cn(
-              "float-right ml-3 mt-[0.45em] translate-y-1",
-              bare && "mt-6 text-sm",
-            )}
-          >
-            <Meta message={message} mine={mine} />
+          <RichText text={text} mine={mine && !bare} />
+          <span className={cn("float-end ms-2.5 mt-[0.35em]", bare && "mt-5 text-sm")}>
+            <Meta message={message} mine={mine} bare={bare} />
           </span>
         </p>
+      ) : stream ? (
+        <span className="flex justify-end px-3 pb-1.5">{metaNode}</span>
       ) : (
         attachment &&
-        attachment.kind !== "image" && (
-          <span
-            className={cn(
-              "flex justify-end px-3 pb-2",
-              attachment.kind === "video" && "px-2 pb-1 pt-1.5",
-            )}
-          >
-            <Meta message={message} mine={mine} />
-          </span>
+        attachment.kind === "video" && (
+          <span className="flex justify-end px-2 pb-1 pt-1.5">{metaNode}</span>
         )
       )}
     </div>
   );
 
   return (
-    <div className={cn("px-2 sm:px-4", joinsPrevious ? "pt-[3px]" : "pt-3")}>
+    <div className={cn("px-3 sm:px-4", joinsPrevious ? "pt-[3px]" : "pt-2")}>
       {showDay && <DaySeparator date={message.createdAt} />}
       <div
         className={cn(
-          "group/row mx-auto flex w-full max-w-3xl items-end gap-2",
+          "group/row mx-auto flex w-full max-w-[740px] items-end gap-2.5",
           mine ? "flex-row-reverse" : "flex-row",
         )}
       >
         {!mine &&
           (joinsNext ? (
-            <span className="w-8 shrink-0" aria-hidden />
+            <span className="w-8 shrink-0" aria-hidden="true" />
+          ) : message.sender.id ? (
+            <button
+              type="button"
+              onClick={() => useRoomUi.getState().openProfile(message.sender.id!)}
+              aria-label={`View ${message.sender.name}'s profile`}
+              className="shrink-0 rounded-full transition-transform duration-150 hover:scale-105 active:scale-95"
+            >
+              <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
+            </button>
           ) : (
-            <Avatar name={message.sender.name} className="mb-0.5" />
+            <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
           ))}
 
-        <div
-          className={cn(
-            "flex min-w-0 max-w-[min(82%,34rem)] flex-col",
-            mine ? "items-end" : "items-start",
-          )}
-        >
-          <SwipeToReply
-            enabled={coarsePointer && !message.status}
-            mine={mine}
-            onReply={reply}
-          >
+        <div className={cn("flex min-w-0 max-w-[min(82%,32rem)] flex-col", mine ? "items-end" : "items-start")}>
+          <SwipeToReply enabled={coarsePointer && !message.status} mine={mine} onReply={reply}>
             <MessageContextMenu room={room} message={message}>
               {bubble}
             </MessageContextMenu>
@@ -340,7 +348,7 @@ function MessageRowImpl({
         {!coarsePointer && (
           <div
             className={cn(
-              "mb-1 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/row:opacity-100 has-[[data-state=open]]:opacity-100",
+              "tg-glass mb-0.5 flex shrink-0 translate-y-0.5 scale-95 items-center gap-0.5 rounded-full p-0.5 opacity-0 transition-[opacity,transform] duration-200 ease-[var(--ease-out-expo)] group-focus-within/row:translate-y-0 group-focus-within/row:scale-100 group-focus-within/row:opacity-100 group-hover/row:translate-y-0 group-hover/row:scale-100 group-hover/row:opacity-100 has-[[data-state=open]]:translate-y-0 has-[[data-state=open]]:scale-100 has-[[data-state=open]]:opacity-100",
               mine ? "flex-row-reverse" : "flex-row",
             )}
           >
@@ -351,12 +359,8 @@ function MessageRowImpl({
                   message={message}
                   align={mine ? "end" : "start"}
                   trigger={
-                    <button
-                      type="button"
-                      aria-label="React"
-                      className={hoverActionClass}
-                    >
-                      <SmilePlus className="size-4" />
+                    <button type="button" aria-label="React" className={hoverActionClass}>
+                      <SmilePlus className="size-4" aria-hidden="true" />
                     </button>
                   }
                 />
@@ -365,8 +369,9 @@ function MessageRowImpl({
                   size="icon-sm"
                   tooltipSide="top"
                   onClick={reply}
+                  className="size-7 text-muted hover:text-ink"
                 >
-                  <Reply className={cn(mine && "-scale-x-100")} />
+                  <Reply className={cn(mine && "-scale-x-100")} aria-hidden="true" />
                 </IconButton>
               </>
             )}
@@ -375,12 +380,8 @@ function MessageRowImpl({
               message={message}
               align={mine ? "end" : "start"}
               trigger={
-                <button
-                  type="button"
-                  aria-label="More actions"
-                  className={hoverActionClass}
-                >
-                  <MoreHorizontal className="size-4" />
+                <button type="button" aria-label="More actions" className={hoverActionClass}>
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
                 </button>
               }
             />

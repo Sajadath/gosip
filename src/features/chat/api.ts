@@ -1,4 +1,18 @@
-import type { Activity, Member, Message, MessagePage, Reaction, Room, RoomInfo } from "@/shared/chat";
+import type {
+  Activity,
+  AuthUser,
+  BannedMember,
+  LiveStreamInfo,
+  Member,
+  Message,
+  MessagePage,
+  Reaction,
+  Room,
+  RoomInfo,
+  SessionInfo,
+  StreamSignalPayload,
+  UserPublic,
+} from "@/shared/chat";
 
 export class ApiError extends Error {
   constructor(
@@ -9,7 +23,7 @@ export class ApiError extends Error {
   }
 }
 
-const base = (room: Room) => `/api/chat/${room}`;
+const base = (room: Room) => `/api/chat/${encodeURIComponent(room)}`;
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
@@ -24,24 +38,69 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const postJson = (body: unknown): RequestInit => ({
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body),
+const jsonRequest = (method: "POST" | "PATCH" | "DELETE", body?: unknown): RequestInit => ({
+  method,
+  headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+  body: body !== undefined ? JSON.stringify(body) : undefined,
 });
+
+export interface UploadProgress {
+  fraction: number;
+  loaded: number;
+  total: number;
+  speedBps: number;
+}
+
+function uploadMultipart<T>(
+  url: string,
+  form: FormData,
+  onProgress?: (info: UploadProgress) => void,
+) {
+  const xhr = new XMLHttpRequest();
+  let lastTime = performance.now();
+  let lastLoaded = 0;
+  let smoothedSpeed = 0;
+
+  const promise = new Promise<T>((resolve, reject) => {
+    xhr.open("POST", url);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || !onProgress) return;
+      const now = performance.now();
+      const dt = (now - lastTime) / 1000;
+      if (dt >= 0.15) {
+        const instant = (event.loaded - lastLoaded) / dt;
+        smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.65 + instant * 0.35 : instant;
+        lastTime = now;
+        lastLoaded = event.loaded;
+      }
+      onProgress({
+        fraction: event.total > 0 ? Math.min(1, event.loaded / event.total) : 0,
+        loaded: event.loaded,
+        total: event.total,
+        speedBps: Math.max(0, Math.round(smoothedSpeed)),
+      });
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as T);
+      else reject(new ApiError(xhr.status, xhr.response?.error ?? "Upload failed"));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Network error while uploading"));
+    xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
+    xhr.send(form);
+  });
+
+  return { promise, abort: () => xhr.abort() };
+}
 
 export interface SendMessagePayload {
   id: string;
   text: string;
-  name: string;
-  senderId: string;
   replyToId?: string;
 }
 
 export interface UploadFields {
   id: string;
-  name: string;
-  senderId: string;
   text?: string;
   replyToId?: string;
   voice?: boolean;
@@ -56,12 +115,96 @@ function toFormValue(value: unknown) {
   return String(value);
 }
 
+export const authApi = {
+  me() {
+    return request<{ user: AuthUser | null }>("/api/auth/me");
+  },
+  register(payload: { username: string; displayName: string; password: string; bio?: string }) {
+    return request<{ user: AuthUser }>("/api/auth/register", jsonRequest("POST", payload));
+  },
+  login(payload: { username: string; password: string }) {
+    return request<{ user: AuthUser }>("/api/auth/login", jsonRequest("POST", payload));
+  },
+  logout() {
+    return request<{ ok: boolean }>("/api/auth/logout", jsonRequest("POST"));
+  },
+  updateProfile(payload: { displayName?: string; username?: string; bio?: string }) {
+    return request<{ user: AuthUser }>("/api/auth/me", jsonRequest("PATCH", payload));
+  },
+  changePassword(payload: { currentPassword: string; newPassword: string }) {
+    return request<{ ok: boolean }>("/api/auth/password", jsonRequest("POST", payload));
+  },
+  deleteAccount(password: string) {
+    return request<{ ok: boolean }>("/api/auth/me", jsonRequest("DELETE", { password }));
+  },
+  uploadAvatar(file: File, onProgress?: (info: UploadProgress) => void) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return uploadMultipart<{ user: AuthUser }>("/api/auth/avatar", form, onProgress);
+  },
+  removeAvatar() {
+    return request<{ user: AuthUser }>("/api/auth/avatar", jsonRequest("DELETE"));
+  },
+  sessions() {
+    return request<{ sessions: SessionInfo[] }>("/api/auth/sessions");
+  },
+  revokeSession(id?: string) {
+    const url = id ? `/api/auth/sessions?id=${encodeURIComponent(id)}` : "/api/auth/sessions";
+    return request<{ sessions: SessionInfo[] }>(url, jsonRequest("DELETE"));
+  },
+};
+
+export const usersApi = {
+  search(q: string) {
+    const params = new URLSearchParams();
+    if (q.trim()) params.set("q", q.trim());
+    return request<{ users: UserPublic[] }>(`/api/users/search?${params}`);
+  },
+  get(id: string) {
+    return request<{ user: UserPublic & { sharedGroupsCount: number }; isSelf: boolean }>(
+      `/api/users/${encodeURIComponent(id)}`,
+    );
+  },
+};
+
 export const roomsApi = {
-  create(payload: { title?: string; clientId: string; name: string }) {
-    return request<{ room: RoomInfo }>("/api/rooms", postJson(payload));
+  list() {
+    return request<{ rooms: RoomInfo[] }>("/api/rooms");
+  },
+  create(payload: { title: string; description?: string; memberUsernames?: string[] }) {
+    return request<{ room: RoomInfo }>("/api/rooms", jsonRequest("POST", payload));
+  },
+  dm(payload: { username?: string; userId?: string }) {
+    return request<{ room: RoomInfo }>("/api/rooms/dm", jsonRequest("POST", payload));
+  },
+  saved() {
+    return request<{ room: RoomInfo }>("/api/rooms/saved");
+  },
+  join(code: string) {
+    return request<{ room: RoomInfo }>("/api/rooms/join", jsonRequest("POST", { code }));
   },
   get(room: Room) {
     return request<{ room: RoomInfo }>(base(room));
+  },
+  update(
+    room: Room,
+    patch: { title?: string; description?: string; pinnedMessageId?: string | null; resetInviteCode?: boolean },
+  ) {
+    return request<{ room: RoomInfo }>(base(room), jsonRequest("PATCH", patch));
+  },
+  remove(room: Room) {
+    return request<{ ok: boolean }>(base(room), jsonRequest("DELETE"));
+  },
+  leave(room: Room) {
+    return request<{ ok: boolean; deletedRoom: boolean }>(`${base(room)}/leave`, jsonRequest("POST"));
+  },
+  uploadAvatar(room: Room, file: File, onProgress?: (info: UploadProgress) => void) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return uploadMultipart<{ room: RoomInfo }>(`${base(room)}/avatar`, form, onProgress);
+  },
+  removeAvatar(room: Room) {
+    return request<{ room: RoomInfo }>(`${base(room)}/avatar`, jsonRequest("DELETE"));
   },
 };
 
@@ -73,61 +216,118 @@ export const chatApi = {
   },
 
   send(room: Room, payload: SendMessagePayload) {
-    return request<{ message: Message }>(`${base(room)}/messages`, postJson(payload));
+    return request<{ message: Message }>(`${base(room)}/messages`, jsonRequest("POST", payload));
+  },
+
+  edit(room: Room, id: string, text: string) {
+    return request<{ message: Message }>(
+      `${base(room)}/messages/${encodeURIComponent(id)}`,
+      jsonRequest("PATCH", { text }),
+    );
   },
 
   async remove(room: Room, id: string) {
     try {
-      await request(`${base(room)}/messages/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await request(`${base(room)}/messages/${encodeURIComponent(id)}`, jsonRequest("DELETE"));
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return;
       throw error;
     }
   },
 
-  react(room: Room, id: string, payload: { emoji: string; clientId: string; name: string }) {
+  react(room: Room, id: string, emoji: string) {
     return request<{ reactions: Reaction[] }>(
       `${base(room)}/messages/${encodeURIComponent(id)}/reactions`,
-      postJson(payload),
+      jsonRequest("POST", { emoji }),
     );
   },
 
   members(room: Room) {
-    return request<{ members: Member[] }>(`${base(room)}/members`);
+    return request<{ members: Member[]; banned: BannedMember[] }>(`${base(room)}/members`);
   },
 
-  typing(room: Room, payload: { clientId: string; name: string; activity: Activity }) {
-    return fetch(`${base(room)}/typing`, { ...postJson(payload), keepalive: true }).catch(() => undefined);
+  addMember(room: Room, payload: { username?: string; userId?: string }) {
+    return request<{ members: Member[] }>(`${base(room)}/members`, jsonRequest("POST", payload));
   },
 
-  /** XHR rather than fetch, because fetch still has no upload progress events. */
-  upload(room: Room, file: File, fields: UploadFields, onProgress: (fraction: number) => void) {
-    const xhr = new XMLHttpRequest();
-    const promise = new Promise<{ message: Message }>((resolve, reject) => {
-      const form = new FormData();
-      for (const [key, value] of Object.entries(fields)) {
-        const formValue = toFormValue(value);
-        if (formValue !== null) form.append(key, formValue);
-      }
-      form.append("file", file, file.name);
+  setMemberRole(room: Room, userId: string, role: "admin" | "member") {
+    return request<{ members: Member[] }>(
+      `${base(room)}/members/${encodeURIComponent(userId)}`,
+      jsonRequest("PATCH", { role }),
+    );
+  },
 
-      xhr.open("POST", `${base(room)}/upload`);
-      xhr.responseType = "json";
-      xhr.upload.onprogress = (event) => {
-        if (event.lengthComputable) onProgress(event.loaded / event.total);
-      };
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response);
-        else reject(new ApiError(xhr.status, xhr.response?.error ?? "Upload failed"));
-      };
-      xhr.onerror = () => reject(new ApiError(0, "Network error while uploading"));
-      xhr.onabort = () => reject(new DOMException("Upload cancelled", "AbortError"));
-      xhr.send(form);
-    });
-    return { promise, abort: () => xhr.abort() };
+  kickMember(room: Room, userId: string, options: { ban?: boolean; reason?: string } = {}) {
+    return request<{ members: Member[]; banned: BannedMember[] }>(
+      `${base(room)}/members/${encodeURIComponent(userId)}`,
+      jsonRequest("DELETE", options),
+    );
+  },
+
+  unbanMember(room: Room, userId: string) {
+    return request<{ banned: BannedMember[] }>(
+      `${base(room)}/bans/${encodeURIComponent(userId)}`,
+      jsonRequest("DELETE"),
+    );
+  },
+
+  typing(room: Room, activity: Activity) {
+    return fetch(`${base(room)}/typing`, { ...jsonRequest("POST", { activity }), keepalive: true }).catch(
+      () => undefined,
+    );
+  },
+
+  /** XHR with live byte count, fraction, and smoothed upload speed. */
+  upload(room: Room, file: File, fields: UploadFields, onProgress: (info: UploadProgress) => void) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) {
+      const formValue = toFormValue(value);
+      if (formValue !== null) form.append(key, formValue);
+    }
+    form.append("file", file, file.name);
+    return uploadMultipart<{ message: Message }>(`${base(room)}/upload`, form, onProgress);
   },
 };
 
 export function downloadUrl(url: string, fileName: string) {
   return `${url}?download=1&name=${encodeURIComponent(fileName)}`;
 }
+
+export const streamApi = {
+  listAll() {
+    return request<{ streams: LiveStreamInfo[] }>("/api/streams");
+  },
+  start(room: Room, payload: { peerId: string; title?: string; hasAudio: boolean }) {
+    return request<{ stream: LiveStreamInfo; message: Message }>(
+      `${base(room)}/stream`,
+      jsonRequest("POST", payload),
+    );
+  },
+  update(room: Room, payload: { streamId: string; title?: string; hasAudio?: boolean }) {
+    return request<{ stream: LiveStreamInfo }>(
+      `${base(room)}/stream`,
+      jsonRequest("PATCH", payload),
+    );
+  },
+  stop(room: Room, streamId: string) {
+    return request<{ ok: boolean }>(`${base(room)}/stream`, jsonRequest("DELETE", { streamId }));
+  },
+  join(room: Room, streamId: string, peerId: string) {
+    return request<{ stream: LiveStreamInfo }>(
+      `${base(room)}/stream/join`,
+      jsonRequest("POST", { streamId, peerId }),
+    );
+  },
+  leave(room: Room, streamId: string, peerId: string) {
+    return fetch(`${base(room)}/stream/leave`, {
+      ...jsonRequest("POST", { streamId, peerId }),
+      keepalive: true,
+    }).catch(() => undefined);
+  },
+  signal(
+    room: Room,
+    payload: { streamId: string; fromPeerId: string; toPeerId: string; signal: StreamSignalPayload },
+  ) {
+    return request<{ ok: boolean }>(`${base(room)}/stream/signal`, jsonRequest("POST", payload));
+  },
+};

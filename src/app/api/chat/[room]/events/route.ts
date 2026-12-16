@@ -1,10 +1,10 @@
 import type { NextRequest } from "next/server";
 import type { ServerEvent } from "@/shared/chat";
-import { createId } from "@/shared/id";
-import { idSchema, nameSchema } from "@/shared/schemas";
-import { handler, resolveRoom } from "@/server/http";
-import { getMembers } from "@/server/members";
+import { requireAuth } from "@/server/auth";
+import { handler } from "@/server/http";
 import { getHub } from "@/server/realtime";
+import { requireRoomAccess } from "@/server/rooms";
+import { handlePeerDisconnect, listRoomStreams } from "@/server/streams";
 
 type Context = { params: Promise<{ room: string }> };
 
@@ -12,19 +12,13 @@ export const dynamic = "force-dynamic";
 
 const HEARTBEAT_MS = 20_000;
 
-/** Server-Sent Events stream: messages, reactions, members/presence and typing for one room. */
+/** Authenticated Server-Sent Events stream for one room (messages, presence, and live stream signaling). */
 export const GET = handler(async (request: NextRequest, { params }: Context) => {
-  const room = await resolveRoom(params);
-  const search = request.nextUrl.searchParams;
-  const parsedId = idSchema.safeParse(search.get("clientId"));
-  const parsedName = nameSchema.safeParse(search.get("name") ?? "");
-  const member = {
-    id: parsedId.success ? parsedId.data : createId(),
-    name: parsedName.success ? parsedName.data : "Anonymous",
-  };
+  const { user } = await requireAuth(request);
+  const { room: roomId } = await params;
+  const access = await requireRoomAccess(roomId, user.id);
 
-  const hub = getHub(room);
-  const directoryChanged = await getMembers(room).touch(member.id, member.name);
+  const hub = getHub(access.room.id);
   const encoder = new TextEncoder();
 
   let cleanup = () => {};
@@ -43,8 +37,12 @@ export const GET = handler(async (request: NextRequest, { params }: Context) => 
       const send = (event: ServerEvent) => write(`data: ${JSON.stringify(event)}\n\n`);
 
       write("retry: 3000\n\n");
-      const unsubscribe = hub.subscribe(member, send);
-      if (directoryChanged) hub.announceMembers();
+      const { peerId, unsubscribe } = hub.subscribe(
+        user.id,
+        send,
+        () => cleanup(),
+        (disconnectedPeerId) => handlePeerDisconnect(access.room.id, disconnectedPeerId),
+      );
       const heartbeat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
 
       cleanup = () => {
@@ -55,12 +53,18 @@ export const GET = handler(async (request: NextRequest, { params }: Context) => 
         try {
           controller.close();
         } catch {
-          // already closed by the runtime
+          // already closed
         }
       };
       request.signal.addEventListener("abort", cleanup, { once: true });
 
-      send({ type: "ready", members: await hub.members() });
+      send({
+        type: "ready",
+        peerId,
+        members: await hub.members(),
+        room: access.info,
+        streams: listRoomStreams(access.room.id),
+      });
     },
     cancel() {
       cleanup();

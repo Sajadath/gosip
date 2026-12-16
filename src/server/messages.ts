@@ -1,83 +1,341 @@
-import path from "node:path";
-import { LIMITS, type Message, type Reaction, type Room } from "@/shared/chat";
+import type { Prisma, User } from "@prisma/client";
+import {
+  LIMITS,
+  type AttachmentKind,
+  type MemberRole,
+  type Message,
+  type MessagePage,
+  type Reaction,
+  type Room,
+} from "@/shared/chat";
 import { fileKind } from "@/shared/files";
-import { fileUrl } from "./config";
-import { getRepository, type StoredMessage } from "./storage";
+import { createId } from "@/shared/id";
+import { avatarUrl, fileUrl } from "./config";
+import { ensureDbReady, prisma, reclaimDbSpace } from "./db";
+import { HttpError } from "./http";
+import { getHub } from "./realtime";
+import { buildRoomInfo } from "./rooms";
+import { deleteUploadFile } from "./storage-cleanup";
 
-function fileNameFromLink(link: string) {
+const MESSAGE_INCLUDE = {
+  sender: {
+    select: { id: true, username: true, displayName: true, avatarPath: true },
+  },
+  reactions: {
+    orderBy: { createdAt: "asc" as const },
+    include: {
+      user: { select: { id: true, displayName: true, avatarPath: true } },
+    },
+  },
+} satisfies Prisma.MessageInclude;
+
+type MessageWithRelations = Prisma.MessageGetPayload<{ include: typeof MESSAGE_INCLUDE }>;
+
+function parseWaveform(raw: string | null): number[] | undefined {
+  if (!raw) return undefined;
   try {
-    return path.posix.basename(decodeURIComponent(link.split("?")[0]));
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : undefined;
   } catch {
-    return path.posix.basename(link.split("?")[0]);
+    return undefined;
   }
 }
 
-export function toReactions(stored: StoredMessage["reactions"]): Reaction[] | undefined {
-  if (!stored) return undefined;
-  const reactions = Object.entries(stored)
-    .filter(([, users]) => Array.isArray(users) && users.length > 0)
-    .map(([emoji, users]) => ({ emoji, users }));
-  return reactions.length > 0 ? reactions : undefined;
+export function groupReactions(rows: MessageWithRelations["reactions"]): Reaction[] {
+  const byEmoji = new Map<string, Reaction["users"]>();
+  for (const row of rows) {
+    const list = byEmoji.get(row.emoji) ?? [];
+    list.push({
+      id: row.user.id,
+      name: row.user.displayName,
+      avatarUrl: avatarUrl(row.user.avatarPath),
+    });
+    byEmoji.set(row.emoji, list);
+  }
+  return [...byEmoji.entries()].map(([emoji, users]) => ({ emoji, users }));
 }
 
-export function toMessage(stored: StoredMessage, room: Room): Message {
-  const file = stored.downloadAbleContent;
-  const reply = stored.replyTo;
+export function toMessage(row: MessageWithRelations, room: Room): Message {
+  const reactions = groupReactions(row.reactions);
+
+  const isStreamCard = row.attachmentKind === "stream" && !!row.attachmentOriginalName;
 
   return {
-    id: stored.id,
-    text: typeof stored.value === "string" ? stored.value : JSON.stringify(stored.value ?? ""),
-    sender: { name: stored.name?.trim() || "Anonymous", id: stored.senderId },
-    createdAt: stored.date,
-    attachment: file?.filename
+    id: row.id,
+    text: row.text,
+    sender: {
+      id: row.sender?.id ?? row.senderId ?? undefined,
+      username: row.sender?.username,
+      name: row.sender?.displayName || row.senderName || "Deleted Account",
+      avatarUrl: row.sender ? avatarUrl(row.sender.avatarPath) : null,
+    },
+    createdAt: row.createdAt.toISOString(),
+    editedAt: row.editedAt ? row.editedAt.toISOString() : null,
+    stream: isStreamCard
       ? {
-          url: fileUrl(room, file.filename),
-          fileName: file.originalName || file.filename,
-          kind: file.voice ? "audio" : fileKind(file.originalName || file.filename, file.mime),
-          size: file.fileSize,
-          mime: file.mime,
-          width: file.width,
-          height: file.height,
-          duration: file.duration,
-          placeholder: file.placeholder,
-          voice: file.voice || undefined,
-          waveform: file.waveform,
+          id: row.attachmentOriginalName!,
+          title: row.text || "Screen share",
+          hasAudio: row.attachmentVoice,
+          endedAt: row.attachmentMime ?? null,
+          duration: row.attachmentDuration ?? null,
         }
       : undefined,
-    replyTo: reply?.id
+    attachment:
+      !isStreamCard && row.attachmentDiskName
+        ? {
+            url: fileUrl(room, row.attachmentDiskName),
+            fileName: row.attachmentOriginalName || row.attachmentDiskName,
+            kind:
+              (row.attachmentKind as AttachmentKind | null) ??
+              (row.attachmentVoice
+                ? "audio"
+                : fileKind(row.attachmentOriginalName || row.attachmentDiskName, row.attachmentMime ?? undefined)),
+            size: row.attachmentSize ?? undefined,
+            mime: row.attachmentMime ?? undefined,
+            width: row.attachmentWidth ?? undefined,
+            height: row.attachmentHeight ?? undefined,
+            duration: row.attachmentDuration ?? undefined,
+            placeholder: row.attachmentPlaceholder ?? undefined,
+            voice: row.attachmentVoice || undefined,
+            waveform: parseWaveform(row.attachmentWaveform),
+          }
+        : undefined,
+    replyTo: row.replyToId
       ? {
-          id: reply.id,
-          name: reply.name || "Anonymous",
-          text: reply.chatMessage || undefined,
-          attachment: reply.downloadAbleContentLink
-            ? (() => {
-                const name = fileNameFromLink(reply.downloadAbleContentLink);
-                return {
-                  kind: reply.voice ? "audio" : fileKind(name),
-                  url: fileUrl(room, name),
-                  fileName: name,
-                  voice: reply.voice || undefined,
-                };
-              })()
+          id: row.replyToId,
+          name: row.replyToName || "Deleted Account",
+          text: row.replyToText || undefined,
+          attachment: row.replyToAttachmentDiskName
+            ? {
+                kind:
+                  (row.replyToAttachmentKind as AttachmentKind | null) ??
+                  (row.replyToAttachmentVoice ? "audio" : fileKind(row.replyToAttachmentFileName || row.replyToAttachmentDiskName)),
+                url: fileUrl(room, row.replyToAttachmentDiskName),
+                fileName: row.replyToAttachmentFileName || row.replyToAttachmentDiskName,
+                voice: row.replyToAttachmentVoice || undefined,
+              }
             : undefined,
         }
       : undefined,
-    reactions: toReactions(stored.reactions),
+    reactions: reactions.length > 0 ? reactions : undefined,
   };
 }
 
-/** Builds the reply snapshot from the stored target, so clients can't forge quotes. */
-export async function buildReplySnapshot(room: Room, replyToId?: string): Promise<StoredMessage["replyTo"]> {
-  if (!replyToId) return undefined;
-  const target = await getRepository(room).get(replyToId);
-  if (!target) return undefined;
+const CURSOR_SEP = "|";
+
+function encodeCursor(row: { createdAt: Date; id: string }) {
+  return `${row.createdAt.toISOString()}${CURSOR_SEP}${row.id}`;
+}
+
+export async function listMessages(room: Room, { cursor, limit }: { cursor?: string; limit: number }): Promise<MessagePage> {
+  await ensureDbReady();
+
+  let where: Prisma.MessageWhereInput = { roomId: room };
+  if (cursor) {
+    const sep = cursor.lastIndexOf(CURSOR_SEP);
+    const cursorIso = sep === -1 ? "" : cursor.slice(0, sep);
+    const cursorId = sep === -1 ? cursor : cursor.slice(sep + 1);
+    const cursorDate = cursorIso && !Number.isNaN(Date.parse(cursorIso)) ? new Date(cursorIso) : null;
+
+    if (cursorDate) {
+      where = {
+        roomId: room,
+        OR: [
+          { createdAt: { lt: cursorDate } },
+          { AND: [{ createdAt: cursorDate }, { id: { lt: cursorId } }] },
+        ],
+      };
+    }
+  }
+
+  const rows = await prisma.message.findMany({
+    where,
+    include: MESSAGE_INCLUDE,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: limit + 1,
+  });
+
+  const hasMore = rows.length > limit;
+  const pageDesc = hasMore ? rows.slice(0, limit) : rows;
+  const pageAsc = pageDesc.reverse();
+
   return {
-    id: target.id,
-    name: target.name,
-    chatMessage: target.value ? target.value.slice(0, LIMITS.replySnippetLength) : undefined,
-    downloadAbleContentLink: target.downloadAbleContent?.filename
-      ? fileUrl(room, target.downloadAbleContent.filename)
-      : undefined,
-    voice: target.downloadAbleContent?.voice || undefined,
+    messages: pageAsc.map((row) => toMessage(row, room)),
+    nextCursor: hasMore && pageAsc.length > 0 ? encodeCursor(pageAsc[0]) : null,
   };
+}
+
+async function resolveReplySnapshot(room: Room, replyToId?: string) {
+  if (!replyToId) return {};
+  const target = await prisma.message.findFirst({
+    where: { id: replyToId, roomId: room },
+    include: { sender: { select: { displayName: true } } },
+  });
+  if (!target) return {};
+  return {
+    replyToId: target.id,
+    replyToName: target.sender?.displayName || target.senderName,
+    replyToText: target.text ? target.text.slice(0, LIMITS.replySnippetLength) : null,
+    replyToAttachmentKind: target.attachmentKind,
+    replyToAttachmentDiskName: target.attachmentDiskName,
+    replyToAttachmentFileName: target.attachmentOriginalName ?? target.attachmentDiskName,
+    replyToAttachmentVoice: target.attachmentVoice,
+  };
+}
+
+export interface CreateAttachmentData {
+  diskName: string;
+  originalName: string;
+  kind: AttachmentKind;
+  size: number;
+  mime?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+  placeholder?: string;
+  voice?: boolean;
+  waveform?: number[];
+}
+
+export async function createMessage(
+  room: Room,
+  user: User,
+  input: { id?: string; text: string; replyToId?: string; attachment?: CreateAttachmentData },
+): Promise<{ message: Message; created: boolean }> {
+  await ensureDbReady();
+  const id = input.id ?? createId();
+
+  const existing = await prisma.message.findUnique({ where: { id }, include: MESSAGE_INCLUDE });
+  if (existing && existing.roomId === room) {
+    return { message: toMessage(existing, room), created: false };
+  }
+
+  const reply = await resolveReplySnapshot(room, input.replyToId);
+  const att = input.attachment;
+
+  const created = await prisma.message.create({
+    data: {
+      id,
+      roomId: room,
+      senderId: user.id,
+      senderName: user.displayName,
+      text: input.text,
+      ...reply,
+      ...(att
+        ? {
+            attachmentDiskName: att.diskName,
+            attachmentOriginalName: att.originalName,
+            attachmentKind: att.kind,
+            attachmentSize: Math.round(att.size),
+            attachmentMime: att.mime ?? null,
+            attachmentWidth: att.width != null ? Math.round(att.width) : null,
+            attachmentHeight: att.height != null ? Math.round(att.height) : null,
+            attachmentDuration: att.duration ?? null,
+            attachmentPlaceholder: att.placeholder ?? null,
+            attachmentVoice: Boolean(att.voice),
+            attachmentWaveform: att.waveform ? JSON.stringify(att.waveform) : null,
+          }
+        : {}),
+    },
+    include: MESSAGE_INCLUDE,
+  });
+
+  await prisma.room.update({ where: { id: room }, data: { updatedAt: new Date() } }).catch(() => undefined);
+
+  const message = toMessage(created, room);
+  getHub(room).publish({ type: "message.created", message });
+  return { message, created: true };
+}
+
+export async function editMessage(room: Room, messageId: string, user: User, newText: string): Promise<Message> {
+  await ensureDbReady();
+  const existing = await prisma.message.findFirst({ where: { id: messageId, roomId: room } });
+  if (!existing) throw new HttpError(404, "Message not found");
+  if (existing.senderId !== user.id) {
+    throw new HttpError(403, "You can only edit your own messages");
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: existing.id },
+    data: { text: newText.trim(), editedAt: new Date() },
+    include: MESSAGE_INCLUDE,
+  });
+
+  const message = toMessage(updated, room);
+  getHub(room).publish({ type: "message.updated", message });
+  return message;
+}
+
+export async function deleteMessage(room: Room, messageId: string, user: User, role: MemberRole): Promise<void> {
+  await ensureDbReady();
+  const existing = await prisma.message.findFirst({ where: { id: messageId, roomId: room } });
+  if (!existing) throw new HttpError(404, "Message not found");
+
+  const canDelete =
+    existing.senderId === user.id ||
+    role === "owner" ||
+    role === "admin";
+  if (!canDelete) {
+    throw new HttpError(403, "You don't have permission to delete this message");
+  }
+
+  await prisma.message.delete({ where: { id: existing.id } });
+
+  // Clear pin pointer if this message was pinned in the room.
+  const roomRecord = await prisma.room.findUnique({ where: { id: room } });
+  if (roomRecord && roomRecord.pinnedMessageId === existing.id) {
+    const updatedRoom = await prisma.room.update({
+      where: { id: room },
+      data: { pinnedMessageId: null },
+    });
+    const info = await buildRoomInfo(updatedRoom, user.id);
+    getHub(room).publish({ type: "room.updated", room: info });
+  }
+
+  // Immediately delete uploaded file on disk and reclaim SQLite space!
+  if (existing.attachmentDiskName) {
+    await deleteUploadFile(room, existing.attachmentDiskName);
+  }
+  await reclaimDbSpace(false);
+
+  getHub(room).publish({ type: "message.deleted", id: existing.id });
+}
+
+export async function toggleReaction(room: Room, messageId: string, user: User, emoji: string): Promise<Reaction[]> {
+  await ensureDbReady();
+  const msg = await prisma.message.findFirst({
+    where: { id: messageId, roomId: room },
+    select: { id: true },
+  });
+  if (!msg) throw new HttpError(404, "Message not found");
+
+  const existing = await prisma.messageReaction.findUnique({
+    where: { messageId_userId_emoji: { messageId: msg.id, userId: user.id, emoji } },
+  });
+
+  if (existing) {
+    await prisma.messageReaction.delete({ where: { id: existing.id } });
+  } else {
+    const distinct = await prisma.messageReaction.groupBy({
+      by: ["emoji"],
+      where: { messageId: msg.id },
+    });
+    const hasEmoji = distinct.some((d) => d.emoji === emoji);
+    if (!hasEmoji && distinct.length >= LIMITS.maxReactionsPerMessage) {
+      throw new HttpError(422, "This message has too many different reactions");
+    }
+    await prisma.messageReaction.create({
+      data: { id: createId(16), messageId: msg.id, userId: user.id, emoji },
+    });
+  }
+
+  const all = await prisma.messageReaction.findMany({
+    where: { messageId: msg.id },
+    orderBy: { createdAt: "asc" },
+    include: { user: { select: { id: true, displayName: true, avatarPath: true } } },
+  });
+
+  const reactions = groupReactions(all);
+  getHub(room).publish({ type: "message.reactions", id: msg.id, reactions });
+  return reactions;
 }

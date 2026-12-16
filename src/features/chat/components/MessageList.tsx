@@ -5,10 +5,10 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "reac
 import { sileo } from "sileo";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { Spinner } from "@/components/ui/Spinner";
-import { useIdentity } from "@/features/identity/store";
+import { useAuth } from "@/features/auth/store";
 import { useCoarsePointer } from "@/hooks/useMediaQuery";
 import { dayKey } from "@/lib/format";
-import type { Message, Room } from "@/shared/chat";
+import type { Message, Room, RoomInfo } from "@/shared/chat";
 import { flattenPages, messagesKey, type MessagesData } from "../cache";
 import { useMessages } from "../hooks/useMessages";
 import { useRoomUi } from "../stores/room";
@@ -35,12 +35,14 @@ interface ListContext {
 
 function ListHeader({ context }: { context: ListContext }) {
   return (
-    <div style={{ height: context.topInset + 12 }} className="flex items-end justify-center pb-2">
+    <div style={{ paddingTop: context.topInset + 14 }} className="flex items-center justify-center pb-2">
       {context.loadingOlder ? (
-        <Spinner className="size-4 text-muted" />
+        <span className="tg-day-pill flex size-7 items-center justify-center rounded-full">
+          <Spinner className="size-4" />
+        </span>
       ) : context.reachedStart ? (
-        <span className="rounded-full px-3 py-1 text-[11px] text-subtle">
-          This is the very beginning of {context.title}
+        <span className="tg-day-pill rounded-full px-3 py-1 text-[11px] font-medium">
+          Beginning of {context.title}
         </span>
       ) : null}
     </div>
@@ -71,21 +73,21 @@ function joins(a: Message | undefined, b: Message | undefined) {
 
 export function MessageList({
   room,
-  title,
+  roomInfo,
   topInset,
   bottomInset,
   ref,
 }: {
   room: Room;
-  title: string;
+  roomInfo: RoomInfo;
   topInset: number;
   bottomInset: number;
   ref?: Ref<MessageListHandle>;
 }) {
+  const title = roomInfo.title;
   const queryClient = useQueryClient();
   const { messages, isPending, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useMessages(room);
-  const name = useIdentity((state) => state.name);
-  const clientId = useIdentity((state) => state.clientId);
+  const { user } = useAuth();
   const coarsePointer = useCoarsePointer();
   const virtuoso = useRef<VirtuosoHandle>(null);
   const atBottomRef = useRef(true);
@@ -164,8 +166,10 @@ export function MessageList({
     );
   }
 
-  const isMine = (message: Message) =>
-    message.sender.id ? message.sender.id === clientId : message.sender.name === name;
+  const isMine = (message: Message) => {
+    if (roomInfo.kind === "saved") return true;
+    return !!user && message.sender.id === user.id;
+  };
 
   return (
     <div className="relative min-h-0 flex-1">

@@ -39,7 +39,7 @@ export function ImageAttachment({
         onOpen();
       }}
       aria-label={`Open ${attachment.fileName}`}
-      className={cn("group/image relative block overflow-hidden bg-white/[0.04]", className)}
+      className={cn("group/image relative block overflow-hidden bg-raised", className)}
       style={{ width, maxWidth: "100%", aspectRatio: ratio }}
     >
       {!loaded && !attachment.placeholder && <span className="skeleton absolute inset-0" />}
@@ -54,8 +54,8 @@ export function ImageAttachment({
         onLoad={() => setLoaded(true)}
         draggable={false}
         className={cn(
-          "object-cover transition-[opacity,transform,filter] duration-500 ease-out group-hover/image:scale-[1.03]",
-          loaded ? "opacity-100 blur-0" : "opacity-0 blur-sm",
+          "object-cover transition-[opacity,transform] duration-300 ease-out group-hover/image:scale-[1.015]",
+          loaded ? "opacity-100" : "opacity-0",
           attachment.placeholder && "opacity-100",
         )}
       />

@@ -23,26 +23,37 @@ export function ReplyQuote({
         onJump(reply.id);
       }}
       className={cn(
-        "mx-1.5 mt-1.5 flex min-w-0 max-w-[calc(100%-0.75rem)] items-center gap-2.5 overflow-hidden rounded-xl border-l-[3px] py-1.5 pl-2.5 pr-3 text-left transition-colors",
-        mine ? "border-accent bg-accent/10 hover:bg-accent/15" : "border-accent/70 bg-white/[0.05] hover:bg-white/[0.08]",
+        "mx-2 mt-2 flex min-w-0 max-w-[calc(100%-1rem)] items-stretch gap-2 overflow-hidden rounded-[10px] py-1.5 pl-2 pr-2.5 text-left transition-colors duration-100",
+        mine ? "bg-black/15 hover:bg-black/22" : "bg-accent-subtle hover:bg-accent/18",
       )}
     >
+      <span
+        aria-hidden="true"
+        className={cn("w-[2.5px] shrink-0 rounded-full", mine ? "bg-white/85" : "bg-accent")}
+      />
       {attachment?.kind === "image" ? (
         <Image
           src={attachment.url}
           alt=""
-          width={36}
-          height={36}
-          className="size-9 shrink-0 rounded-md object-cover"
+          width={32}
+          height={32}
+          className="size-8 shrink-0 self-center rounded-md object-cover"
         />
       ) : attachment ? (
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-white/[0.06]">
-          <KindIcon kind={attachment.kind} className="size-4 text-accent" />
+        <span
+          className={cn(
+            "flex size-8 shrink-0 items-center justify-center self-center rounded-md",
+            mine ? "bg-white/15 text-white" : "bg-surface text-accent-text",
+          )}
+        >
+          <KindIcon kind={attachment.kind} className="size-4" />
         </span>
       ) : null}
-      <span className="min-w-0">
-        <span className="block truncate text-xs font-semibold text-accent">{reply.name}</span>
-        <span className="block truncate text-[13px] text-muted" dir="auto">
+      <span className="min-w-0 self-center">
+        <span className={cn("block truncate text-xs font-semibold", mine ? "text-white" : "text-accent-text")}>
+          {reply.name}
+        </span>
+        <span className={cn("block truncate text-xs", mine ? "text-white/80" : "text-muted")} dir="auto">
           {reply.text || (attachment ? attachment.fileName || KIND_LABEL[attachment.kind] : "Message")}
         </span>
       </span>

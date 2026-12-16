@@ -1,20 +1,73 @@
-/** "public" (the lounge), "private" (the legacy /mine space) or a private room code like "k7mq-2xpa-9tfz". */
+/** Room id: "public" (Gosip Lounge), "saved_<userId>", "dm_<id>", or a group id/code like "k7mq-2xpa-9tfz". */
 export type Room = string;
 
-export type RoomKind = "lounge" | "space" | "private";
+export type RoomKind = "lounge" | "group" | "dm" | "saved";
+export type MemberRole = "owner" | "admin" | "member";
+
+export interface UserPublic {
+  id: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string | null;
+  lastSeenAt: string;
+  online?: boolean;
+}
+
+export interface AuthUser extends UserPublic {
+  createdAt: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  userAgent: string;
+  ipAddress: string;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface PinnedMessagePreview {
+  id: string;
+  senderName: string;
+  text: string;
+  attachmentKind?: AttachmentKind;
+  voice?: boolean;
+}
+
+export interface LastMessagePreview {
+  id: string;
+  text: string;
+  senderName: string;
+  createdAt: string;
+  attachmentKind?: AttachmentKind;
+  voice?: boolean;
+}
 
 export interface RoomInfo {
   id: Room;
   kind: RoomKind;
   title: string;
+  description?: string;
+  avatarUrl?: string | null;
   href: string;
+  inviteCode?: string | null;
+  myRole?: MemberRole;
+  memberCount?: number;
+  onlineCount?: number;
+  pinnedMessage?: PinnedMessagePreview | null;
+  peer?: UserPublic | null;
+  lastMessage?: LastMessagePreview | null;
   createdAt?: string;
-  createdBy?: { id: string; name: string };
+  updatedAt?: string;
+  createdBy?: { id: string; name: string } | null;
 }
+
+export const PUBLIC_LOUNGE_ID = "public";
 
 export const BUILTIN_ROOMS = {
   public: { id: "public", kind: "lounge", title: "Gosip Lounge", href: "/chat" },
-  private: { id: "private", kind: "space", title: "Private Space", href: "/mine" },
 } as const satisfies Record<string, RoomInfo>;
 
 export function isBuiltinRoom(value: string): value is keyof typeof BUILTIN_ROOMS {
@@ -24,6 +77,7 @@ export function isBuiltinRoom(value: string): value is keyof typeof BUILTIN_ROOM
 /** Unambiguous alphabet: no 0/o, 1/l/i. */
 export const ROOM_CODE_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz";
 export const ROOM_CODE_PATTERN = /^[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}$/;
+export const ROOM_ID_PATTERN = /^(?:public|[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}-[2-9a-hjkmnp-z]{4}|(?:dm|saved|grp)_[A-Za-z0-9_-]{6,64})$/;
 
 /** Accepts codes typed loosely ("K7MQ 2XPA 9TFZ", "k7mq2xpa9tfz") or pasted invite links. */
 export function normalizeRoomCode(input: string): string | null {
@@ -37,16 +91,26 @@ export function normalizeRoomCode(input: string): string | null {
 }
 
 export function isRoomId(value: unknown): value is Room {
-  return typeof value === "string" && (isBuiltinRoom(value) || ROOM_CODE_PATTERN.test(value));
+  return typeof value === "string" && ROOM_ID_PATTERN.test(value);
 }
 
-export const roomHref = (code: string) => `/r/${code}`;
+export function roomHref(roomId: string) {
+  if (roomId === PUBLIC_LOUNGE_ID) return "/chat";
+  return `/r/${roomId}`;
+}
 
 export const LIMITS = {
   maxUploadBytes: 500 * 1024 * 1024,
+  maxAvatarBytes: 5 * 1024 * 1024,
   maxTextLength: 10_000,
   maxNameLength: 32,
+  maxUsernameLength: 24,
+  minUsernameLength: 3,
+  minPasswordLength: 8,
+  maxPasswordLength: 128,
+  maxBioLength: 160,
   maxRoomTitleLength: 48,
+  maxRoomDescriptionLength: 240,
   pageSize: 50,
   replySnippetLength: 200,
   maxReactionsPerMessage: 24,
@@ -82,6 +146,7 @@ export interface ReplyPreview {
 export interface ReactionUser {
   id: string;
   name: string;
+  avatarUrl?: string | null;
 }
 
 export interface Reaction {
@@ -91,12 +156,59 @@ export interface Reaction {
 
 export type MessageStatus = "sending" | "failed";
 
+export interface StreamMessageCard {
+  id: string;
+  title: string;
+  hasAudio: boolean;
+  endedAt?: string | null;
+  duration?: number | null;
+}
+
+export interface LiveStreamViewer {
+  peerId: string;
+  userId: string;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+}
+
+export interface LiveStreamInfo {
+  id: string;
+  roomId: Room;
+  roomTitle?: string;
+  roomHref?: string;
+  hostId: string;
+  hostPeerId: string;
+  hostName: string;
+  hostUsername: string;
+  hostAvatarUrl: string | null;
+  title: string;
+  hasAudio: boolean;
+  startedAt: string;
+  messageId: string;
+  viewers: LiveStreamViewer[];
+}
+
+export type StreamSignalPayload =
+  | { kind: "viewer-join" }
+  | { kind: "viewer-leave" }
+  | { kind: "offer"; sdp: { type: "offer"; sdp?: string } }
+  | { kind: "answer"; sdp: { type: "answer"; sdp?: string } }
+  | { kind: "ice"; candidate: { candidate?: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string | null } };
+
 export interface Message {
   id: string;
   text: string;
-  sender: { name: string; id?: string };
+  sender: {
+    name: string;
+    id?: string;
+    username?: string;
+    avatarUrl?: string | null;
+  };
   createdAt: string;
+  editedAt?: string | null;
   attachment?: Attachment;
+  stream?: StreamMessageCard;
   replyTo?: ReplyPreview;
   reactions?: Reaction[];
   /** Client-only delivery state for optimistic messages. */
@@ -110,19 +222,57 @@ export interface MessagePage {
 
 export interface Member {
   id: string;
+  username: string;
   name: string;
+  bio?: string;
+  avatarUrl: string | null;
+  role: MemberRole;
   online: boolean;
   joinedAt: string;
   lastSeenAt: string;
   owner?: boolean;
 }
 
+export interface BannedMember {
+  id: string;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+  reason: string;
+  bannedAt: string;
+  bannedBy?: string;
+}
+
+export interface StorageStats {
+  databaseBytes: number;
+  uploadsBytes: number;
+  avatarsBytes: number;
+  totalBytes: number;
+  messageCount: number;
+  fileCount: number;
+  roomCount: number;
+  orphanFiles: number;
+  orphanBytes: number;
+}
+
 export type ServerEvent =
-  | { type: "ready"; members: Member[] }
+  | { type: "ready"; peerId: string; members: Member[]; room: RoomInfo; streams: LiveStreamInfo[] }
   | { type: "members"; members: Member[] }
   | { type: "message.created"; message: Message }
+  | { type: "message.updated"; message: Message }
   | { type: "message.deleted"; id: string }
   | { type: "message.reactions"; id: string; reactions: Reaction[] }
+  | { type: "room.updated"; room: RoomInfo }
+  | { type: "room.deleted"; roomId: string }
+  | { type: "member.kicked"; roomId: string; userId: string; banned: boolean; reason?: string }
+  | { type: "streams"; streams: LiveStreamInfo[] }
+  | {
+      type: "stream.signal";
+      streamId: string;
+      fromPeerId: string;
+      fromUser: { id: string; name: string; username: string; avatarUrl: string | null };
+      signal: StreamSignalPayload;
+    }
   | { type: "typing"; clientId: string; name: string; activity: Activity };
 
 export type Activity = "typing" | "recording";

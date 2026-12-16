@@ -2,8 +2,9 @@
 
 import { Plus } from "lucide-react";
 import { motion } from "motion/react";
-import { useIdentity } from "@/features/identity/store";
+import { useAuth } from "@/features/auth/store";
 import { cn } from "@/lib/cn";
+import { SPRING_BOUNCY } from "@/lib/motion";
 import type { Message } from "@/shared/chat";
 import { hasReacted } from "../../hooks/useReactions";
 import { quickReactions, useEmojiPrefs } from "../../stores/emoji";
@@ -22,7 +23,8 @@ export function QuickReactions({
   onPick: (emoji: string) => void;
   onMore: () => void;
 }) {
-  const clientId = useIdentity((state) => state.clientId);
+  const { user } = useAuth();
+  const clientId = user?.id ?? "";
   const emojis = useQuickReactions();
 
   return (
@@ -31,17 +33,17 @@ export function QuickReactions({
         <motion.button
           key={emoji}
           type="button"
-          initial={{ opacity: 0, scale: 0.4, y: 6 }}
+          initial={{ opacity: 0, scale: 0.6, y: 4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ type: "spring", stiffness: 520, damping: 24, delay: index * 0.025 }}
+          transition={{ ...SPRING_BOUNCY, delay: index * 0.02 }}
           whileHover={{ scale: 1.22, y: -2 }}
-          whileTap={{ scale: 0.9 }}
+          whileTap={{ scale: 0.88 }}
           onClick={() => onPick(emoji)}
           aria-label={`React with ${emoji}`}
           aria-pressed={hasReacted(message, emoji, clientId)}
           className={cn(
-            "flex size-10 items-center justify-center rounded-full text-[24px] leading-none",
-            hasReacted(message, emoji, clientId) && "bg-accent/20 ring-1 ring-inset ring-accent/40",
+            "flex size-9 items-center justify-center rounded-full text-[22px] leading-none transition-colors hover:bg-raised",
+            hasReacted(message, emoji, clientId) && "bg-accent-subtle ring-1 ring-inset ring-accent-text/45",
           )}
         >
           {emoji}
@@ -51,9 +53,9 @@ export function QuickReactions({
         type="button"
         onClick={onMore}
         aria-label="More reactions"
-        className="ml-0.5 flex size-9 items-center justify-center rounded-full bg-white/[0.06] text-muted transition hover:bg-white/[0.12] hover:text-ink"
+        className="ml-0.5 flex size-8 items-center justify-center rounded-full bg-raised text-muted transition-colors hover:text-ink"
       >
-        <Plus className="size-4" />
+        <Plus className="size-4" aria-hidden="true" />
       </button>
     </div>
   );
