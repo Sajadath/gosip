@@ -20,6 +20,7 @@ interface RoomUiState {
   atBottom: boolean;
   highlightedId: string | null;
   pendingDelete: Message | null;
+  forwardMessage: Message | null;
   roomAction: RoomActionPrompt | null;
   infoOpen: boolean;
   sidebarOpen: boolean;
@@ -30,6 +31,7 @@ interface RoomUiState {
   setConnection: (status: ConnectionStatus) => void;
   setRoomInfo: (info: RoomInfo | null) => void;
   setMembers: (members: Member[]) => void;
+  markMemberRead: (userId: string, lastReadAt: string) => void;
   setBanned: (banned: BannedMember[]) => void;
   markTyping: (clientId: string, name: string, activity: Activity) => void;
   clearTyping: (clientId?: string) => void;
@@ -38,6 +40,7 @@ interface RoomUiState {
   setAtBottom: (atBottom: boolean) => void;
   highlight: (id: string | null) => void;
   askDelete: (message: Message | null) => void;
+  openForward: (message: Message | null) => void;
   askRoomAction: (action: RoomActionPrompt | null) => void;
   setInfoOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
@@ -59,6 +62,7 @@ const initial = {
   atBottom: true,
   highlightedId: null,
   pendingDelete: null,
+  forwardMessage: null as Message | null,
   roomAction: null as RoomActionPrompt | null,
   infoOpen: false,
   sidebarOpen: false,
@@ -72,6 +76,17 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   setConnection: (connection) => set({ connection }),
   setRoomInfo: (roomInfo) => set({ roomInfo }),
   setMembers: (members) => set({ members }),
+  markMemberRead: (userId, lastReadAt) =>
+    set((state) => {
+      let changed = false;
+      const members = state.members.map((m) => {
+        if (m.id !== userId) return m;
+        if (m.lastReadAt === lastReadAt) return m;
+        changed = true;
+        return { ...m, lastReadAt };
+      });
+      return changed ? { members } : state;
+    }),
   setBanned: (banned) => set({ banned }),
 
   markTyping: (clientId, name, activity) =>
@@ -97,6 +112,7 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   setAtBottom: (atBottom) => set((state) => ({ atBottom, unread: atBottom ? 0 : state.unread })),
   highlight: (highlightedId) => set({ highlightedId }),
   askDelete: (pendingDelete) => set({ pendingDelete }),
+  openForward: (forwardMessage) => set({ forwardMessage }),
   askRoomAction: (roomAction) => set({ roomAction }),
   setInfoOpen: (infoOpen) => set({ infoOpen }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),

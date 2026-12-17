@@ -218,6 +218,11 @@ export type StreamSignalPayload =
   | { kind: "answer"; sdp: { type: "answer"; sdp?: string } }
   | { kind: "ice"; candidate: { candidate?: string; sdpMid?: string | null; sdpMLineIndex?: number | null; usernameFragment?: string | null } };
 
+export interface ForwardedFrom {
+  id?: string;
+  name: string;
+}
+
 export interface Message {
   id: string;
   text: string;
@@ -232,6 +237,7 @@ export interface Message {
   attachment?: Attachment;
   stream?: StreamMessageCard;
   replyTo?: ReplyPreview;
+  forwardedFrom?: ForwardedFrom;
   reactions?: Reaction[];
   /** Client-only delivery state for optimistic messages. */
   status?: MessageStatus;
@@ -253,6 +259,7 @@ export interface Member {
   online: boolean;
   joinedAt: string;
   lastSeenAt: string;
+  lastReadAt: string;
   owner?: boolean;
 }
 
@@ -296,6 +303,7 @@ export type ServerEvent =
       fromUser: { id: string; name: string; username: string; avatarUrl: string | null };
       signal: StreamSignalPayload;
     }
+  | { type: "room.read"; userId: string; lastReadAt: string }
   | { type: "typing"; clientId: string; name: string; activity: Activity };
 
 export type UserServerEvent =
@@ -303,7 +311,7 @@ export type UserServerEvent =
   | { type: "inbox.message.created"; roomId: Room; room: RoomInfo; message: Message }
   | { type: "inbox.message.updated"; roomId: Room; room?: RoomInfo; message: Message }
   | { type: "inbox.message.deleted"; roomId: Room; messageId: string; lastMessage?: LastMessagePreview | null }
-  | { type: "inbox.room.upsert"; room: RoomInfo }
+  | { type: "inbox.room.upsert"; room: RoomInfo; addedBy?: string; isNew?: boolean }
   | { type: "inbox.room.deleted"; roomId: Room }
   | { type: "inbox.room.removed"; roomId: Room; banned: boolean; reason?: string; roomTitle?: string }
   | { type: "inbox.room.read"; roomId: Room; lastReadAt: string }

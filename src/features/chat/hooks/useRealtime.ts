@@ -34,24 +34,26 @@ export function useRealtime(room: Room) {
     };
   }, [room]);
 
-  // Mark real rooms read on enter & whenever returning to the browser tab
+  const atBottom = useRoomUi((state) => state.atBottom);
+
+  // Mark real rooms read on enter, when scrolling back to bottom, & whenever returning to the browser tab
   useEffect(() => {
     if (!userId || isDraft) return;
 
     const markRead = () => {
-      if (document.hidden) return;
+      if (document.hidden || !useRoomUi.getState().atBottom) return;
       patchRoomInCache(queryClient, room, (r) => (r.unreadCount ? { ...r, unreadCount: 0 } : r));
       void roomsApi.markRead(room);
     };
 
-    markRead();
+    if (atBottom) markRead();
     document.addEventListener("visibilitychange", markRead);
     window.addEventListener("focus", markRead);
     return () => {
       document.removeEventListener("visibilitychange", markRead);
       window.removeEventListener("focus", markRead);
     };
-  }, [room, userId, isDraft, queryClient]);
+  }, [room, userId, isDraft, atBottom, queryClient]);
 
   useEffect(() => {
     if (!userId) return;
@@ -127,6 +129,9 @@ export function useRealtime(room: Room) {
             void queryClient.invalidateQueries({ queryKey: ["rooms"] });
             router.replace("/chat");
           }
+          break;
+        case "room.read":
+          state.markMemberRead(data.userId, data.lastReadAt);
           break;
         case "typing":
           if (data.clientId !== userId) state.markTyping(data.clientId, data.name, data.activity ?? "typing");

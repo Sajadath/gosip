@@ -133,6 +133,9 @@ model Message {
   replyToAttachmentFileName String?
   replyToAttachmentVoice    Boolean @default(false)
 
+  forwardedFromId   String?
+  forwardedFromName String?
+
   room      Room              @relation(fields: [roomId], references: [id], onDelete: Cascade)
   sender    User?             @relation(fields: [senderId], references: [id], onDelete: SetNull)
   reactions MessageReaction[]

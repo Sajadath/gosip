@@ -1,4 +1,6 @@
 import type { Prisma, User } from "@prisma/client";
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import {
   LIMITS,
   type AttachmentKind,
@@ -7,14 +9,15 @@ import {
   type MessagePage,
   type Reaction,
   type Room,
+  type RoomInfo,
 } from "@/shared/chat";
 import { fileKind } from "@/shared/files";
 import { createId } from "@/shared/id";
-import { avatarUrl, fileUrl } from "./config";
+import { avatarUrl, fileUrl, roomPaths } from "./config";
 import { ensureDbReady, prisma, reclaimDbSpace } from "./db";
 import { HttpError } from "./http";
 import { getHub, publishToUser } from "./realtime";
-import { buildRoomInfo, toLastPreview } from "./rooms";
+import { buildRoomInfo, getOrCreateDm, requireRoomAccess, toLastPreview } from "./rooms";
 import { deleteUploadFile } from "./storage-cleanup";
 
 const MESSAGE_INCLUDE = {
@@ -117,6 +120,12 @@ export function toMessage(row: MessageWithRelations, room: Room): Message {
             : undefined,
         }
       : undefined,
+    forwardedFrom: row.forwardedFromName
+      ? {
+          id: row.forwardedFromId ?? undefined,
+          name: row.forwardedFromName,
+        }
+      : undefined,
     reactions: reactions.length > 0 ? reactions : undefined,
   };
 }
@@ -206,7 +215,13 @@ export interface CreateAttachmentData {
 export async function createMessage(
   room: Room,
   user: User,
-  input: { id?: string; text: string; replyToId?: string; attachment?: CreateAttachmentData },
+  input: {
+    id?: string;
+    text: string;
+    replyToId?: string;
+    attachment?: CreateAttachmentData;
+    forwardedFrom?: { id?: string | null; name: string };
+  },
 ): Promise<{ message: Message; created: boolean }> {
   await ensureDbReady();
   const id = input.id ?? createId();
@@ -227,6 +242,12 @@ export async function createMessage(
       senderName: user.displayName,
       text: input.text,
       ...reply,
+      ...(input.forwardedFrom
+        ? {
+            forwardedFromId: input.forwardedFrom.id ?? null,
+            forwardedFromName: input.forwardedFrom.name.slice(0, LIMITS.maxNameLength),
+          }
+        : {}),
       ...(att
         ? {
             attachmentDiskName: att.diskName,
@@ -426,4 +447,107 @@ export async function toggleReaction(room: Room, messageId: string, user: User, 
   const reactions = groupReactions(all);
   getHub(room).publish({ type: "message.reactions", id: msg.id, reactions });
   return reactions;
+}
+
+/**
+ * Forwards a message (text and/or attachment) to one or more destination rooms and/or users (creating DMs on demand).
+ * Copies uploaded attachment files onto each destination room's storage so source deletions never break forwarded copies.
+ */
+export async function forwardMessage(
+  sourceRoomId: Room,
+  messageId: string,
+  user: User,
+  input: { targetRoomIds: string[]; targetUserIds: string[]; comment?: string },
+): Promise<{ forwardedCount: number; targetRooms: RoomInfo[] }> {
+  const sourceAccess = await requireRoomAccess(sourceRoomId, user.id);
+
+  const source = await prisma.message.findFirst({
+    where: {
+      id: messageId,
+      roomId: sourceAccess.room.id,
+      ...(sourceAccess.member.clearedAt ? { createdAt: { gt: sourceAccess.member.clearedAt } } : {}),
+    },
+    include: { sender: { select: { id: true, displayName: true } } },
+  });
+
+  if (!source) throw new HttpError(404, "Message not found");
+  if (source.attachmentKind === "stream") {
+    throw new HttpError(400, "Live stream cards cannot be forwarded");
+  }
+
+  // Resolve and deduplicate all target rooms (existing rooms + direct user targets)
+  const targetMap = new Map<string, RoomInfo>();
+
+  for (const rawRoomId of input.targetRoomIds) {
+    const destAccess = await requireRoomAccess(rawRoomId, user.id);
+    targetMap.set(destAccess.room.id, destAccess.info);
+  }
+
+  for (const targetUserId of input.targetUserIds) {
+    const dmInfo = await getOrCreateDm(user.id, targetUserId);
+    targetMap.set(dmInfo.id, dmInfo);
+  }
+
+  if (targetMap.size === 0) {
+    throw new HttpError(400, "No valid destinations selected");
+  }
+
+  const forwardedFrom = {
+    id: source.forwardedFromId ?? source.sender?.id ?? source.senderId ?? null,
+    name: source.forwardedFromName ?? source.sender?.displayName ?? source.senderName ?? "Unknown",
+  };
+
+  const commentText = input.comment?.trim() ?? "";
+  const sourceUploadPath = source.attachmentDiskName
+    ? path.join(roomPaths(sourceAccess.room.id).uploadsDir, path.basename(source.attachmentDiskName))
+    : null;
+
+  let forwardedCount = 0;
+
+  for (const [destRoomId] of targetMap) {
+    let attachment: CreateAttachmentData | undefined;
+
+    if (source.attachmentDiskName && sourceUploadPath) {
+      const ext = path.extname(source.attachmentDiskName);
+      const newDiskName = `${createId(18)}${ext}`;
+      const destDir = roomPaths(destRoomId).uploadsDir;
+      await fs.mkdir(destDir, { recursive: true });
+      const destPath = path.join(destDir, newDiskName);
+      try {
+        await fs.copyFile(sourceUploadPath, destPath);
+        attachment = {
+          diskName: newDiskName,
+          originalName: source.attachmentOriginalName || newDiskName,
+          kind:
+            (source.attachmentKind as AttachmentKind | null) ??
+            (source.attachmentVoice ? "audio" : fileKind(source.attachmentOriginalName || newDiskName, source.attachmentMime ?? undefined)),
+          size: source.attachmentSize ?? 0,
+          mime: source.attachmentMime ?? undefined,
+          width: source.attachmentWidth ?? undefined,
+          height: source.attachmentHeight ?? undefined,
+          duration: source.attachmentDuration ?? undefined,
+          placeholder: source.attachmentPlaceholder ?? undefined,
+          voice: source.attachmentVoice,
+          waveform: parseWaveform(source.attachmentWaveform),
+        };
+      } catch {
+        // Source file missing on disk — fall back to forwarding text if present
+        if (!source.text) continue;
+      }
+    }
+
+    await createMessage(destRoomId, user, {
+      text: source.text,
+      attachment,
+      forwardedFrom,
+    });
+
+    if (commentText) {
+      await createMessage(destRoomId, user, { text: commentText });
+    }
+
+    forwardedCount += 1;
+  }
+
+  return { forwardedCount, targetRooms: [...targetMap.values()] };
 }

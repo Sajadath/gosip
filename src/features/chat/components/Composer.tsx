@@ -1,17 +1,19 @@
 "use client";
 
-import { Check, ClipboardPaste, Mic, Paperclip, Pencil, Reply, Smile, X } from "lucide-react";
+import { Check, ClipboardPaste, Crown, Mic, Paperclip, Pencil, Reply, Shield, Smile, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Popover } from "radix-ui";
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { sileo } from "sileo";
 import { EmojiText } from "@/components/ui/AppleEmoji";
+import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
+import { useAuth } from "@/features/auth/store";
 import { useCoarsePointer } from "@/hooks/useMediaQuery";
 import { canReadClipboard, vibrate } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { SPRING_BOUNCY, SPRING_SNAPPY, TRANSITION_COLLAPSE } from "@/lib/motion";
-import { LIMITS, type Room } from "@/shared/chat";
+import { LIMITS, type Member, type Room } from "@/shared/chat";
 import { fileKind, formatBytes } from "@/shared/files";
 import { createId } from "@/shared/id";
 import { toReplyPreview, useEditMessage, useSend } from "../hooks/useMessageActions";
@@ -19,6 +21,7 @@ import { useTypingEmitter } from "../hooks/useTypingEmitter";
 import { RecorderError, useVoiceRecorder } from "../hooks/useVoiceRecorder";
 import type { StagedFile } from "../files";
 import { useComposer } from "../stores/composer";
+import { useRoomUi } from "../stores/room";
 import { useUploads } from "../stores/uploads";
 import { KIND_LABEL, KindIcon } from "./attachments/kind";
 import { EmojiInput, type EmojiInputHandle } from "./EmojiInput";
@@ -196,6 +199,9 @@ export function Composer({
   const editing = useComposer((state) => state.editing[room]);
   const staged = useComposer((state) => state.staged[room] ?? EMPTY);
   const focusSignal = useComposer((state) => state.focusSignal);
+  const roomKind = useRoomUi((state) => state.roomInfo?.kind);
+  const members = useRoomUi((state) => state.members);
+  const { user } = useAuth();
   const coarsePointer = useCoarsePointer();
   const send = useSend(room);
   const editMutation = useEditMessage(room);
@@ -203,7 +209,53 @@ export function Composer({
   const inputRef = useRef<EmojiInputHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [clipboardAvailable] = useState(canReadClipboard);
+
+  const canMention = roomKind === "group" || roomKind === "lounge";
+  const mentionCandidates = useMemo<Member[]>(() => {
+    if (!canMention || mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return members
+      .filter((m) => m.id !== user?.id)
+      .filter((m) => !q || m.username.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [canMention, mentionQuery, members, user?.id]);
+
+  const mentionOpen = mentionCandidates.length > 0;
+  const safeMentionIndex = mentionOpen ? Math.min(mentionIndex, mentionCandidates.length - 1) : 0;
+
+  const pickMention = (member: Member) => {
+    inputRef.current?.insertMention(member.username);
+    setMentionQuery(null);
+    setMentionIndex(0);
+  };
+
+  const handleMentionKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!mentionOpen) return false;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setMentionIndex((prev) => (prev + 1) % mentionCandidates.length);
+      return true;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setMentionIndex((prev) => (prev - 1 + mentionCandidates.length) % mentionCandidates.length);
+      return true;
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault();
+      pickMention(mentionCandidates[safeMentionIndex]);
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setMentionQuery(null);
+      return true;
+    }
+    return false;
+  };
 
   const trimmed = draft.trim();
   const canSend = editing ? trimmed.length > 0 : trimmed.length > 0 || staged.length > 0;
@@ -361,7 +413,66 @@ export function Composer({
       ref={ref}
       className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-2.5 pb-[max(env(safe-area-inset-bottom),10px)] pt-2 sm:px-4"
     >
-      <div className="pointer-events-auto mx-auto max-w-[740px]">
+      <div className="pointer-events-auto relative mx-auto max-w-[740px]">
+        {/* Group @mention autocomplete popup */}
+        <AnimatePresence>
+          {mentionOpen && (
+            <motion.div
+              key="mention-popup"
+              initial={{ opacity: 0, y: 8, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.98 }}
+              transition={SPRING_SNAPPY}
+              role="listbox"
+              aria-label="Tag a group member"
+              className="tg-menu absolute inset-x-0 bottom-full mb-2 max-h-60 overflow-y-auto overscroll-contain rounded-[20px] p-1.5"
+            >
+              <p className="px-2.5 pb-1 pt-0.5 text-[11px] font-medium text-subtle">Tag someone in this room</p>
+              {mentionCandidates.map((member, index) => {
+                const active = index === safeMentionIndex;
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onMouseDown={(event) => {
+                      // Prevent editor blur so caret stays intact
+                      event.preventDefault();
+                      pickMention(member);
+                    }}
+                    onMouseEnter={() => setMentionIndex(index)}
+                    className={cn(
+                      "flex w-full items-center gap-2.5 rounded-[14px] px-2.5 py-2 text-left transition-colors",
+                      active ? "bg-accent-subtle text-ink" : "text-ink hover:bg-raised/80",
+                    )}
+                  >
+                    <span className="relative shrink-0">
+                      <Avatar name={member.name} src={member.avatarUrl} className="size-8 text-[11px]" />
+                      {member.online && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-0 right-0 size-2.5 rounded-full bg-online ring-2 ring-surface"
+                        />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-ink" dir="auto">
+                          {member.name}
+                        </span>
+                        {member.role === "owner" && <Crown className="size-3 shrink-0 text-warning" aria-hidden="true" />}
+                        {member.role === "admin" && <Shield className="size-3 shrink-0 text-accent-text" aria-hidden="true" />}
+                      </span>
+                      <span className="block truncate text-xs text-accent-text">@{member.username}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <div
           className={cn(
             "tg-glass overflow-hidden rounded-[26px] transition-[border-color] duration-150 focus-within:border-accent/50",
@@ -417,6 +528,15 @@ export function Composer({
                   }}
                   onSubmit={submit}
                   onEscape={handleEscape}
+                  onKeyDownIntercept={handleMentionKeyDown}
+                  onMentionQuery={
+                    canMention
+                      ? (q) => {
+                          setMentionQuery(q);
+                          setMentionIndex(0);
+                        }
+                      : undefined
+                  }
                   onPasteFiles={(files) => useComposer.getState().addFiles(room, files)}
                   coarsePointer={coarsePointer}
                   placeholder={editing ? "Edit message…" : staged.length > 0 ? "Add a caption…" : "Message"}

@@ -318,6 +318,17 @@ export const chatApi = {
     );
   },
 
+  forward(
+    room: Room,
+    id: string,
+    payload: { targetRoomIds?: string[]; targetUserIds?: string[]; comment?: string },
+  ) {
+    return request<{ forwardedCount: number; targetRooms: RoomInfo[] }>(
+      `${base(room)}/messages/${encodeURIComponent(id)}/forward`,
+      jsonRequest("POST", payload),
+    );
+  },
+
   members(room: Room) {
     return request<{ members: Member[]; banned: BannedMember[] }>(`${base(room)}/members`);
   },

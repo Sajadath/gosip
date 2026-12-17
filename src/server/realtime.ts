@@ -174,6 +174,7 @@ class RoomHub {
           online: isOnline,
           joinedAt: row.joinedAt.toISOString(),
           lastSeenAt: isOnline ? new Date().toISOString() : row.user.lastSeenAt.toISOString(),
+          lastReadAt: row.lastReadAt.toISOString(),
         };
       })
       .sort(

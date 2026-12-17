@@ -1,18 +1,33 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDownToLine, Copy, Link2, Pencil, Pin, Plus, Reply, RotateCw, Trash2 } from "lucide-react";
+import {
+  ArrowDownToLine,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  Copy,
+  Forward,
+  Link2,
+  Pencil,
+  Pin,
+  Plus,
+  Reply,
+  RotateCw,
+  Trash2,
+} from "lucide-react";
 import { ContextMenu, Dialog, DropdownMenu } from "radix-ui";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { sileo } from "sileo";
 import { AppleEmoji, EmojiText } from "@/components/ui/AppleEmoji";
+import { Avatar } from "@/components/ui/Avatar";
 import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
 import { useAuth } from "@/features/auth/store";
 import { useCoarsePointer } from "@/hooks/useMediaQuery";
 import { copyText, vibrate } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
-import { formatFullDateTime } from "@/lib/format";
-import type { Message, Room } from "@/shared/chat";
+import { formatFullDateTime, formatTime } from "@/lib/format";
+import type { Member, Message, Room } from "@/shared/chat";
 import { downloadUrl, roomsApi } from "../api";
 import { removeMessage } from "../cache";
 import { useSend } from "../hooks/useMessageActions";
@@ -20,6 +35,19 @@ import { hasReacted, useToggleReaction } from "../hooks/useReactions";
 import { useComposer } from "../stores/composer";
 import { useRoomUi } from "../stores/room";
 import { useQuickReactions } from "./reactions/QuickReactions";
+
+export function getMessageReaders(message: Message, members: Member[]): Member[] {
+  if (message.status) return [];
+  const msgTime = Date.parse(message.createdAt);
+  if (Number.isNaN(msgTime)) return [];
+  return members
+    .filter((m) => {
+      if (message.sender.id && m.id === message.sender.id) return false;
+      const readTime = Date.parse(m.lastReadAt);
+      return !Number.isNaN(readTime) && readTime >= msgTime;
+    })
+    .sort((a, b) => b.lastReadAt.localeCompare(a.lastReadAt));
+}
 
 export interface MenuAction {
   key: string;
@@ -62,6 +90,14 @@ export function useMessageMenuActions(room: Room, message: Message): MenuAction[
       label: "Reply",
       icon: <Reply aria-hidden="true" />,
       onSelect: () => useComposer.getState().setReplyTo(room, message),
+    });
+  }
+  if (delivered && !message.stream) {
+    actions.push({
+      key: "forward",
+      label: "Forward",
+      icon: <Forward aria-hidden="true" />,
+      onSelect: () => useRoomUi.getState().openForward(message),
     });
   }
   if (delivered && isMine && message.text && !message.stream) {
@@ -181,6 +217,60 @@ function ReactionRow({ room, message, Menu }: { room: Room; message: Message; Me
   );
 }
 
+function DesktopSeenSection({ message }: { message: Message }) {
+  const roomKind = useRoomUi((state) => state.roomInfo?.kind);
+  const members = useRoomUi((state) => state.members);
+  const readers = useMemo(() => getMessageReaders(message, members), [message, members]);
+
+  if (message.status || roomKind === "saved") return null;
+
+  return (
+    <div className="mx-1 mb-1 rounded-xl bg-raised/55 px-2 py-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted">
+          {readers.length > 0 ? (
+            <CheckCheck className="size-3.5 text-accent-text" aria-hidden="true" />
+          ) : (
+            <Check className="size-3.5 text-subtle" aria-hidden="true" />
+          )}
+          {readers.length === 0
+            ? "Not seen yet"
+            : roomKind === "dm"
+              ? `Seen · ${formatTime(readers[0].lastReadAt)}`
+              : `Seen by ${readers.length}`}
+        </span>
+        {readers.length > 0 && roomKind !== "dm" && (
+          <span className="flex -space-x-1.5">
+            {readers.slice(0, 4).map((r) => (
+              <Avatar
+                key={r.id}
+                name={r.name}
+                src={r.avatarUrl}
+                className="size-4.5 text-[8px] ring-1 ring-surface"
+              />
+            ))}
+          </span>
+        )}
+      </div>
+      {readers.length > 0 && roomKind !== "dm" && (
+        <ul className="mt-1.5 max-h-28 space-y-1 overflow-y-auto border-t border-line pt-1.5">
+          {readers.map((reader) => (
+            <li key={reader.id} className="flex items-center justify-between gap-2 text-[11.5px]">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <Avatar name={reader.name} src={reader.avatarUrl} className="size-4.5 text-[8px]" />
+                <span className="truncate font-medium text-ink" dir="auto">
+                  {reader.name}
+                </span>
+              </span>
+              <span className="shrink-0 text-[10px] tabular-nums text-subtle">{formatTime(reader.lastReadAt)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Message; Menu: Primitives }) {
   const Menu = primitives as typeof DropdownMenu;
   const actions = useMessageMenuActions(room, message);
@@ -189,9 +279,10 @@ function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Me
   return (
     <>
       {!message.status && <ReactionRow room={room} message={message} Menu={Menu} />}
-      <Menu.Label className="px-2.5 pb-1.5 pt-1 text-[11px] font-medium text-subtle">
+      <Menu.Label className="px-2.5 pb-1 pt-1 text-[11px] font-medium text-subtle">
         {formatFullDateTime(message.createdAt)}
       </Menu.Label>
+      <DesktopSeenSection message={message} />
       {regular.map((action) => (
         <Menu.Item key={action.key} className={menuItemClass} onSelect={action.onSelect}>
           {action.icon}
@@ -211,7 +302,7 @@ function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Me
 
 /**
  * Telegram/iOS-style responsive action sheet for touch/mobile long-press.
- * Strictly viewport-contained so it NEVER clips or overflows off any mobile screen.
+ * Includes an expandable "Seen by" reader list + viewport-safe Apple emoji quick reactions.
  */
 function MobileMessageSheet({
   room,
@@ -227,7 +318,13 @@ function MobileMessageSheet({
   const actions = useMessageMenuActions(room, message);
   const react = useToggleReaction(room);
   const { user } = useAuth();
+  const roomKind = useRoomUi((state) => state.roomInfo?.kind);
+  const members = useRoomUi((state) => state.members);
   const emojis = useQuickReactions();
+  const [seenExpanded, setSeenExpanded] = useState(false);
+
+  const readers = useMemo(() => getMessageReaders(message, members), [message, members]);
+  const showSeenCard = !message.status && roomKind !== "saved";
 
   const regular = actions.filter((a) => !a.danger);
   const destructive = actions.filter((a) => a.danger);
@@ -243,7 +340,13 @@ function MobileMessageSheet({
         : "Message");
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setSeenExpanded(false);
+        onOpenChange(next);
+      }}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[140] bg-scrim backdrop-blur-[4px] data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
         <Dialog.Content
@@ -303,6 +406,84 @@ function MobileMessageSheet({
               >
                 <Plus className="size-4.5" aria-hidden="true" />
               </button>
+            </div>
+          )}
+
+          {/* Real "Seen by" card on mobile hold */}
+          {showSeenCard && (
+            <div className="tg-menu shrink-0 overflow-hidden rounded-[18px]">
+              <button
+                type="button"
+                disabled={readers.length === 0 || roomKind === "dm"}
+                onClick={() => setSeenExpanded((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left disabled:cursor-default"
+              >
+                <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-ink">
+                  {readers.length > 0 ? (
+                    <CheckCheck className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+                  ) : (
+                    <Check className="size-4 shrink-0 text-subtle" aria-hidden="true" />
+                  )}
+                  <span className="truncate">
+                    {readers.length === 0
+                      ? "Not seen yet"
+                      : roomKind === "dm"
+                        ? `Seen by ${readers[0].name} · ${formatTime(readers[0].lastReadAt)}`
+                        : `Seen by ${readers.length} ${readers.length === 1 ? "person" : "people"}`}
+                  </span>
+                </span>
+                {readers.length > 0 && roomKind !== "dm" && (
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <span className="flex -space-x-1.5">
+                      {readers.slice(0, 3).map((r) => (
+                        <Avatar
+                          key={r.id}
+                          name={r.name}
+                          src={r.avatarUrl}
+                          className="size-5 text-[8px] ring-2 ring-surface"
+                        />
+                      ))}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "size-4 text-subtle transition-transform duration-200",
+                        seenExpanded && "rotate-180",
+                      )}
+                      aria-hidden="true"
+                    />
+                  </span>
+                )}
+              </button>
+
+              {seenExpanded && readers.length > 0 && roomKind !== "dm" && (
+                <ul className="max-h-36 space-y-0.5 overflow-y-auto border-t border-line p-1.5">
+                  {readers.map((reader) => (
+                    <li key={reader.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenChange(false);
+                          useRoomUi.getState().openProfile(reader.id);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left active:bg-raised"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Avatar name={reader.name} src={reader.avatarUrl} className="size-7 text-[10px]" />
+                          <span className="min-w-0">
+                            <span className="block truncate text-xs font-semibold text-ink" dir="auto">
+                              {reader.name}
+                            </span>
+                            <span className="block truncate text-[10.5px] text-subtle">@{reader.username}</span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-[11px] tabular-nums text-subtle">
+                          {formatTime(reader.lastReadAt)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 

@@ -14,6 +14,7 @@ import {
   PhoneOff,
   Send,
   Square,
+  SwitchCamera,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -246,6 +247,8 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
   const micMuted = useStreamStore((state) => state.micMuted);
   const viewerVolume = useStreamStore((state) => state.viewerVolume);
   const viewerMuted = useStreamStore((state) => state.viewerMuted);
+  const source = useStreamStore((state) => state.source);
+  const facingMode = useStreamStore((state) => state.facingMode);
 
   const setLayout = useStreamStore((state) => state.setLayout);
   const setSideChatOpen = useStreamStore((state) => state.setSideChatOpen);
@@ -260,6 +263,7 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
 
   const isHosting = mode === "hosting";
   const mediaStream = isHosting ? localStream : remoteStream;
+  const mirrorSelfPreview = isHosting && source === "camera" && facingMode === "user";
 
   // Bind live MediaStream to <video> cleanly across layout transitions
   useEffect(() => {
@@ -345,7 +349,7 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
           autoPlay
           playsInline
           muted={isHosting || viewerMuted}
-          className="size-full object-contain"
+          className={cn("size-full object-contain", mirrorSelfPreview && "-scale-x-100")}
         />
 
         {!mediaStream && (
@@ -371,6 +375,16 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
             {stream?.title || "Live stream"}
           </span>
           <div className="flex shrink-0 items-center gap-1">
+            {isHosting && source === "camera" && (
+              <button
+                type="button"
+                onClick={() => void streamEngine.switchCamera(room)}
+                aria-label="Flip camera"
+                className="flex size-7 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+              >
+                <SwitchCamera className="size-3.5" />
+              </button>
+            )}
             {!isHosting && (
               <button
                 type="button"
@@ -432,7 +446,7 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
           autoPlay
           playsInline
           muted={isHosting || viewerMuted}
-          className="size-full object-contain"
+          className={cn("size-full object-contain", mirrorSelfPreview && "-scale-x-100")}
         />
 
         {/* Connecting / waiting overlay */}
@@ -510,11 +524,25 @@ export function StreamStage({ roomInfo }: { roomInfo: RoomInfo }) {
               <>
                 <button
                   type="button"
-                  onClick={() => void streamEngine.switchSource(room)}
+                  onClick={() =>
+                    void (source === "camera"
+                      ? streamEngine.switchCamera(room)
+                      : streamEngine.switchSource(room))
+                  }
+                  aria-label={source === "camera" ? "Flip camera" : "Switch screen"}
                   className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-medium text-white backdrop-blur-md transition-colors hover:bg-white/25"
                 >
-                  <MonitorUp className="size-4" aria-hidden="true" />
-                  <span className="hidden sm:inline">Switch screen</span>
+                  {source === "camera" ? (
+                    <>
+                      <SwitchCamera className="size-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Flip camera</span>
+                    </>
+                  ) : (
+                    <>
+                      <MonitorUp className="size-4" aria-hidden="true" />
+                      <span className="hidden sm:inline">Switch screen</span>
+                    </>
+                  )}
                 </button>
                 {hasSystemAudio && (
                   <IconButton

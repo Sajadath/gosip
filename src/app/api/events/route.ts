@@ -28,7 +28,8 @@ export const GET = handler(async (request: NextRequest) => {
       };
       const send = (event: UserServerEvent) => write(`data: ${JSON.stringify(event)}\n\n`);
 
-      write("retry: 3000\n\n");
+      // 2KB comment padding immediately flushes reverse-proxy SSE buffers (Railway/Envoy/Cloudflare/nginx)
+      write(`:${" ".repeat(2048)}\n\nretry: 3000\n\n`);
       const { unsubscribe } = subscribeUser(user.id, send, () => cleanup());
       const heartbeat = setInterval(() => write(": ping\n\n"), HEARTBEAT_MS);
 
@@ -56,6 +57,7 @@ export const GET = handler(async (request: NextRequest) => {
     headers: {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-store, no-transform",
+      "Content-Encoding": "none",
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },

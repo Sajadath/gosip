@@ -1,14 +1,16 @@
 "use client";
 
-import { AlertCircle, CheckCheck, Clock3, MoreHorizontal, Reply, SmilePlus } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Clock3, Forward, MoreHorizontal, Reply, SmilePlus } from "lucide-react";
 import { motion, useMotionValue, useTransform, type PanInfo } from "motion/react";
-import { memo, type ReactNode } from "react";
+import { HoverCard } from "radix-ui";
+import { memo, useMemo, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
+import { StreamCard } from "@/features/stream/StreamCard";
 import { vibrate } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatDayLabel, formatTime, isEmojiOnly, senderColor } from "@/lib/format";
-import type { Message, Room } from "@/shared/chat";
+import type { Member, Message, Room, RoomKind } from "@/shared/chat";
 import { useComposer } from "../stores/composer";
 import { useLightbox } from "../stores/lightbox";
 import { useRoomUi } from "../stores/room";
@@ -16,12 +18,11 @@ import { AudioAttachment } from "./attachments/AudioAttachment";
 import { FileAttachment } from "./attachments/FileAttachment";
 import { ImageAttachment } from "./attachments/ImageAttachment";
 import { VideoAttachment } from "./attachments/VideoAttachment";
-import { MessageContextMenu, MessageDropdownMenu } from "./MessageMenu";
+import { getMessageReaders, MessageContextMenu, MessageDropdownMenu } from "./MessageMenu";
 import { ReactionChips } from "./reactions/ReactionChips";
 import { ReactionPopover } from "./reactions/ReactionPopover";
 import { ReplyQuote } from "./ReplyQuote";
 import { RichText } from "./RichText";
-import { StreamCard } from "@/features/stream/StreamCard";
 
 const hoverActionClass =
   "flex size-7 items-center justify-center rounded-full text-muted transition-colors duration-100 hover:bg-raised hover:text-ink data-[state=open]:bg-raised data-[state=open]:text-ink";
@@ -54,7 +55,15 @@ export function DaySeparator({ date }: { date: string }) {
   );
 }
 
-function StatusIcon({ status, mine }: { status: Message["status"]; mine: boolean }) {
+function StatusIcon({
+  status,
+  mine,
+  seen,
+}: {
+  status: Message["status"];
+  mine: boolean;
+  seen: boolean;
+}) {
   if (status === "sending") return <Clock3 className="size-3" aria-label="Sending" />;
   if (status === "failed") {
     return (
@@ -64,25 +73,107 @@ function StatusIcon({ status, mine }: { status: Message["status"]; mine: boolean
       />
     );
   }
-  return <CheckCheck className="size-3.5" aria-label="Delivered" />;
+  if (seen) {
+    return <CheckCheck className="size-3.5" aria-label="Seen" />;
+  }
+  return <Check className="size-3.5 opacity-80" aria-label="Sent" />;
+}
+
+function SeenHoverCard({
+  readers,
+  roomKind,
+  children,
+}: {
+  readers: Member[];
+  roomKind: RoomKind | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <HoverCard.Root openDelay={180} closeDelay={120}>
+      <HoverCard.Trigger asChild>{children}</HoverCard.Trigger>
+      <HoverCard.Portal>
+        <HoverCard.Content
+          side="top"
+          align="end"
+          sideOffset={8}
+          collisionPadding={12}
+          className="tg-menu z-[160] w-60 rounded-[18px] p-2.5 outline-none data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+            {readers.length > 0 ? (
+              <CheckCheck className="size-3.5 text-accent-text" aria-hidden="true" />
+            ) : (
+              <Check className="size-3.5 text-subtle" aria-hidden="true" />
+            )}
+            <span>
+              {readers.length === 0
+                ? "Sent · Not seen yet"
+                : roomKind === "dm"
+                  ? `Seen · ${formatTime(readers[0].lastReadAt)}`
+                  : `Seen by ${readers.length}`}
+            </span>
+          </div>
+
+          {readers.length > 0 && roomKind !== "dm" && (
+            <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto overscroll-contain border-t border-line pt-2">
+              {readers.map((reader) => (
+                <li key={reader.id}>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      useRoomUi.getState().openProfile(reader.id);
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-raised/85"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Avatar name={reader.name} src={reader.avatarUrl} className="size-6 text-[9px]" />
+                      <span className="truncate text-xs font-medium text-ink" dir="auto">
+                        {reader.name}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[10.5px] tabular-nums text-subtle">
+                      {formatTime(reader.lastReadAt)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </HoverCard.Content>
+      </HoverCard.Portal>
+    </HoverCard.Root>
+  );
 }
 
 function Meta({
   message,
   mine,
+  coarsePointer,
   overlay,
   bare,
 }: {
   message: Message;
   mine: boolean;
+  coarsePointer: boolean;
   overlay?: boolean;
   bare?: boolean;
 }) {
-  return (
+  const members = useRoomUi((state) => state.members);
+  const roomKind = useRoomUi((state) => state.roomInfo?.kind);
+  const readers = useMemo(
+    () => (mine && roomKind !== "saved" ? getMessageReaders(message, members) : []),
+    [mine, roomKind, message, members],
+  );
+  const seen = roomKind === "saved" ? true : readers.length > 0;
+  const showHoverSeen = mine && !coarsePointer && !message.status && roomKind !== "saved";
+
+  const pill = (
     <span
       dir="ltr"
       className={cn(
         "inline-flex select-none items-center gap-1 whitespace-nowrap text-[11px] tabular-nums leading-none",
+        showHoverSeen && "pointer-events-auto cursor-default",
         overlay
           ? "rounded-full bg-black/50 px-2 py-1 text-white/95 backdrop-blur-sm"
           : bare
@@ -94,8 +185,16 @@ function Meta({
     >
       {message.editedAt && <span className="italic opacity-85">edited</span>}
       {formatTime(message.createdAt)}
-      {mine && <StatusIcon status={message.status} mine={mine && !bare && !overlay} />}
+      {mine && <StatusIcon status={message.status} mine={mine && !bare && !overlay} seen={seen} />}
     </span>
+  );
+
+  if (!showHoverSeen) return pill;
+
+  return (
+    <SeenHoverCard readers={readers} roomKind={roomKind}>
+      {pill}
+    </SeenHoverCard>
   );
 }
 
@@ -173,10 +272,10 @@ function MessageRowImpl({
   onJump,
 }: MessageRowProps) {
   const highlighted = useRoomUi((state) => state.highlightedId === message.id);
-  const { attachment, replyTo, text, stream } = message;
+  const { attachment, replyTo, forwardedFrom, text, stream } = message;
   const visualMedia = attachment && (attachment.kind === "image" || attachment.kind === "video");
   const inlineMetaAttachment = !text && attachment && (attachment.kind === "audio" || attachment.kind === "file");
-  const bare = !attachment && !stream && !replyTo && isEmojiOnly(text);
+  const bare = !attachment && !stream && !replyTo && !forwardedFrom && isEmojiOnly(text);
   const showName = !mine && !joinsPrevious;
   const hasTail = !bare && !joinsNext;
 
@@ -203,8 +302,12 @@ function MessageRowImpl({
         joinsNext ? "rounded-bl-[6px]" : "rounded-bl-[4px]",
       );
 
-  const mediaRadius = cn("rounded-[12px]", (showName || replyTo) && "rounded-t-[8px]", text && "rounded-b-[8px]");
-  const metaNode = <Meta message={message} mine={mine} />;
+  const mediaRadius = cn(
+    "rounded-[12px]",
+    (showName || replyTo || forwardedFrom) && "rounded-t-[8px]",
+    text && "rounded-b-[8px]",
+  );
+  const metaNode = <Meta message={message} mine={mine} coarsePointer={coarsePointer} />;
 
   const bubble = (
     <div
@@ -249,6 +352,36 @@ function MessageRowImpl({
           </span>
         ))}
 
+      {forwardedFrom && (
+        <div
+          className={cn(
+            "flex items-center gap-1 px-3 text-[11.5px] leading-tight",
+            showName ? "pt-0.5" : "pt-1.5",
+            visualMedia && "px-2 pb-1",
+            mine ? "text-white/80" : "text-accent-text",
+          )}
+        >
+          <Forward className="size-3 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            Forwarded from{" "}
+            {forwardedFrom.id ? (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  useRoomUi.getState().openProfile(forwardedFrom.id!);
+                }}
+                className="font-semibold hover:underline"
+              >
+                {forwardedFrom.name}
+              </button>
+            ) : (
+              <span className="font-semibold">{forwardedFrom.name}</span>
+            )}
+          </span>
+        </div>
+      )}
+
       {replyTo && (
         <div className={cn(visualMedia ? "-mx-0.5 mb-1" : "")}>
           <ReplyQuote reply={replyTo} mine={mine} onJump={onJump} />
@@ -259,8 +392,8 @@ function MessageRowImpl({
         <div className="relative">
           <ImageAttachment attachment={attachment} onOpen={openImage} className={mediaRadius} />
           {!text && (
-            <span className="pointer-events-none absolute bottom-2 right-2">
-              <Meta message={message} mine={mine} overlay />
+            <span className="absolute bottom-2 right-2">
+              <Meta message={message} mine={mine} coarsePointer={coarsePointer} overlay />
             </span>
           )}
         </div>
@@ -291,13 +424,13 @@ function MessageRowImpl({
           className={cn(
             "flow-root whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
             bare ? "px-1 leading-tight" : "px-3 pb-1.5",
-            !bare && (showName && !attachment && !replyTo ? "pt-0.5" : "pt-1.5"),
+            !bare && ((showName || forwardedFrom) && !attachment && !replyTo ? "pt-0.5" : "pt-1.5"),
             visualMedia && "px-2 pb-1.5",
           )}
         >
           <RichText text={text} mine={mine && !bare} bare={bare} />
           <span className={cn("float-end ms-2.5 mt-[0.35em]", bare && "mt-7 text-sm")}>
-            <Meta message={message} mine={mine} bare={bare} />
+            <Meta message={message} mine={mine} coarsePointer={coarsePointer} bare={bare} />
           </span>
         </p>
       ) : stream ? (

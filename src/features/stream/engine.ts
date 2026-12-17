@@ -3,7 +3,33 @@
 import { sileo } from "sileo";
 import type { LiveStreamInfo, Room, StreamSignalPayload } from "@/shared/chat";
 import { ApiError, streamApi } from "@/features/chat/api";
-import { useStreamStore, type StreamQuality } from "./store";
+import {
+  useStreamStore,
+  type CameraFacingMode,
+  type StreamQuality,
+  type StreamSource,
+} from "./store";
+
+export interface StreamCapabilities {
+  isSecureContext: boolean;
+  canShareScreen: boolean;
+  canShareCamera: boolean;
+  canUseMic: boolean;
+}
+
+export function getStreamCapabilities(): StreamCapabilities {
+  if (typeof window === "undefined") {
+    return { isSecureContext: true, canShareScreen: false, canShareCamera: false, canUseMic: false };
+  }
+  const isSecure = Boolean(window.isSecureContext);
+  const md = navigator.mediaDevices;
+  return {
+    isSecureContext: isSecure,
+    canShareScreen: isSecure && typeof md?.getDisplayMedia === "function",
+    canShareCamera: isSecure && typeof md?.getUserMedia === "function",
+    canUseMic: isSecure && typeof md?.getUserMedia === "function",
+  };
+}
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -27,6 +53,26 @@ function qualityConstraints(quality: StreamQuality): MediaTrackConstraints {
     return { width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } };
   }
   return { width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 60, max: 60 } };
+}
+
+function cameraQualityConstraints(
+  quality: StreamQuality,
+  facingMode: CameraFacingMode,
+): MediaTrackConstraints {
+  if (quality === "720p30") {
+    return {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30 },
+      facingMode: { ideal: facingMode },
+    };
+  }
+  return {
+    width: { ideal: 1920 },
+    height: { ideal: 1080 },
+    frameRate: { ideal: 30, max: 60 },
+    facingMode: { ideal: facingMode },
+  };
 }
 
 function maxBitrateFor(quality: StreamQuality): number {
@@ -69,33 +115,44 @@ class StreamEngine {
       return null;
     }
 
+    // Use native tracks directly when only one audio source exists — preserves
+    // mobile hardware echo cancellation and avoids iOS AudioContext suspension.
+    if (sysTracks.length > 0 && micTracks.length === 0) {
+      sysTracks[0].enabled = !state.systemAudioMuted;
+      return sysTracks[0];
+    }
+    if (micTracks.length > 0 && sysTracks.length === 0) {
+      micTracks[0].enabled = !state.micMuted;
+      return micTracks[0];
+    }
+
     const ctx = new AudioContext();
+    void ctx.resume().catch(() => undefined);
     const dest = ctx.createMediaStreamDestination();
     this.audioCtx = ctx;
     this.audioDest = dest;
 
-    if (sysTracks.length > 0) {
-      const sysSrc = ctx.createMediaStreamSource(new MediaStream([sysTracks[0]]));
-      const gain = ctx.createGain();
-      gain.gain.value = state.systemAudioMuted ? 0 : 1;
-      sysSrc.connect(gain).connect(dest);
-      this.systemGain = gain;
-    }
+    const sysSrc = ctx.createMediaStreamSource(new MediaStream([sysTracks[0]]));
+    const sysGain = ctx.createGain();
+    sysGain.gain.value = state.systemAudioMuted ? 0 : 1;
+    sysSrc.connect(sysGain).connect(dest);
+    this.systemGain = sysGain;
 
-    if (micTracks.length > 0) {
-      const micSrc = ctx.createMediaStreamSource(new MediaStream([micTracks[0]]));
-      const gain = ctx.createGain();
-      gain.gain.value = state.micMuted ? 0 : 1;
-      micSrc.connect(gain).connect(dest);
-      this.micGain = gain;
-    }
+    const micSrc = ctx.createMediaStreamSource(new MediaStream([micTracks[0]]));
+    const micGain = ctx.createGain();
+    micGain.gain.value = state.micMuted ? 0 : 1;
+    micSrc.connect(micGain).connect(dest);
+    this.micGain = micGain;
 
     return dest.stream.getAudioTracks()[0] ?? null;
   }
 
   private async captureDisplay(quality: StreamQuality, includeSystemAudio: boolean): Promise<MediaStream> {
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      throw new Error("Live streaming requires a secure HTTPS connection.");
+    }
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      throw new Error("Screen sharing is not supported in this browser.");
+      throw new Error("Screen sharing isn't available in mobile browsers. Use Live Camera instead.");
     }
     try {
       return await navigator.mediaDevices.getDisplayMedia({
@@ -114,15 +171,63 @@ class StreamEngine {
     }
   }
 
+  private async captureCamera(
+    quality: StreamQuality,
+    facingMode: CameraFacingMode,
+    includeMic: boolean,
+  ): Promise<MediaStream> {
+    if (typeof window !== "undefined" && !window.isSecureContext) {
+      throw new Error("Live streaming requires a secure HTTPS connection.");
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Camera streaming is not supported in this browser.");
+    }
+
+    const audioConstraints: boolean | MediaTrackConstraints = includeMic
+      ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      : false;
+
+    const attempts: MediaStreamConstraints[] = [
+      { video: cameraQualityConstraints(quality, facingMode), audio: audioConstraints },
+      { video: { facingMode }, audio: audioConstraints },
+      { video: true, audio: audioConstraints },
+    ];
+
+    let lastError: unknown = null;
+    for (const constraints of attempts) {
+      try {
+        return await navigator.mediaDevices.getUserMedia(constraints);
+      } catch (error) {
+        lastError = error;
+        const name = (error as DOMException)?.name;
+        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+          throw new Error("Camera or microphone permission was denied. Allow access in your browser settings and try again.");
+        }
+        if (name === "NotReadableError" || name === "TrackStartError") {
+          throw new Error("Your camera is currently being used by another app.");
+        }
+        if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          throw new Error("No camera was found on this device.");
+        }
+      }
+    }
+
+    throw new Error((lastError as Error)?.message || "Couldn't access camera.");
+  }
+
   async startHosting({
     room,
     title,
+    source = "screen",
+    facingMode = "user",
     includeSystemAudio,
     includeMic,
     quality,
   }: {
     room: Room;
     title: string;
+    source?: StreamSource;
+    facingMode?: CameraFacingMode;
     includeSystemAudio: boolean;
     includeMic: boolean;
     quality: StreamQuality;
@@ -137,25 +242,53 @@ class StreamEngine {
     // Stop any previous watching or hosting session first.
     await this.leaveOrStop(room);
 
-    let display: MediaStream;
-    try {
-      display = await this.captureDisplay(quality, includeSystemAudio);
-    } catch (error) {
-      const msg = (error as Error).message;
-      if (msg !== "Screen sharing was cancelled") {
-        sileo.error({ title: "Couldn't start screen share", description: msg });
-      }
-      return false;
-    }
+    // Ensure fresh unmuted audio state before building outbound tracks.
+    useStreamStore.getState().patch({ systemAudioMuted: false, micMuted: false });
 
+    let display: MediaStream;
     let mic: MediaStream | null = null;
-    if (includeMic && navigator.mediaDevices?.getUserMedia) {
+
+    if (source === "camera") {
       try {
-        mic = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-      } catch {
-        sileo.info({ title: "Microphone unavailable", description: "Streaming screen without microphone audio." });
+        let captured: MediaStream;
+        try {
+          captured = await this.captureCamera(quality, facingMode, includeMic);
+        } catch (firstErr) {
+          // If device has a camera but no microphone, retry video-only cleanly
+          if (includeMic && (firstErr as Error).message === "No camera was found on this device.") {
+            captured = await this.captureCamera(quality, facingMode, false);
+            sileo.info({ title: "Microphone unavailable", description: "Streaming camera without microphone audio." });
+          } else {
+            throw firstErr;
+          }
+        }
+        const camVideoTracks = captured.getVideoTracks();
+        const camAudioTracks = captured.getAudioTracks();
+        display = new MediaStream(camVideoTracks);
+        mic = camAudioTracks.length > 0 ? new MediaStream(camAudioTracks) : null;
+      } catch (error) {
+        sileo.error({ title: "Couldn't start camera stream", description: (error as Error).message });
+        return false;
+      }
+    } else {
+      try {
+        display = await this.captureDisplay(quality, includeSystemAudio);
+      } catch (error) {
+        const msg = (error as Error).message;
+        if (msg !== "Screen sharing was cancelled") {
+          sileo.error({ title: "Couldn't start screen share", description: msg });
+        }
+        return false;
+      }
+
+      if (includeMic && navigator.mediaDevices?.getUserMedia) {
+        try {
+          mic = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+        } catch {
+          sileo.info({ title: "Microphone unavailable", description: "Streaming screen without microphone audio." });
+        }
       }
     }
 
@@ -171,7 +304,7 @@ class StreamEngine {
 
     if ("contentHint" in videoTrack) {
       try {
-        videoTrack.contentHint = quality === "1080p60" ? "motion" : "detail";
+        videoTrack.contentHint = source === "camera" || quality === "1080p60" ? "motion" : "detail";
       } catch {
         // ignore unsupported contentHint
       }
@@ -181,7 +314,7 @@ class StreamEngine {
     const outbound = new MediaStream([videoTrack, ...(mixedAudio ? [mixedAudio] : [])]);
     this.outboundStream = outbound;
 
-    const hasSystemAudio = display.getAudioTracks().length > 0;
+    const hasSystemAudio = source === "screen" && display.getAudioTracks().length > 0;
     const hasMicAudio = (mic?.getAudioTracks().length ?? 0) > 0;
     const hasAudio = hasSystemAudio || hasMicAudio;
 
@@ -200,6 +333,8 @@ class StreamEngine {
         systemAudioMuted: false,
         micMuted: false,
         quality,
+        source,
+        facingMode,
       });
 
       videoTrack.onended = () => {
@@ -220,9 +355,79 @@ class StreamEngine {
     }
   }
 
+  async switchCamera(room: Room) {
+    const state = useStreamStore.getState();
+    if (state.mode !== "hosting" || !state.activeStreamId || state.source !== "camera") return;
+
+    const prevFacing = state.facingMode;
+    const nextFacing: CameraFacingMode = prevFacing === "user" ? "environment" : "user";
+
+    // Mobile hardware locks one physical sensor at a time — stop current video track first
+    // while leaving this.micStream active so voice audio continues uninterrupted.
+    this.displayStream?.getVideoTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
+
+    let nextCam: MediaStream;
+    let resolvedFacing: CameraFacingMode = nextFacing;
+    try {
+      nextCam = await this.captureCamera(state.quality, nextFacing, false);
+    } catch {
+      try {
+        nextCam = await this.captureCamera(state.quality, prevFacing, false);
+        resolvedFacing = prevFacing;
+        sileo.info({ title: "Only one camera available on this device" });
+      } catch (err) {
+        sileo.error({ title: "Couldn't switch camera", description: (err as Error).message });
+        void this.stopHosting(room);
+        return;
+      }
+    }
+
+    const nextVideo = nextCam.getVideoTracks()[0];
+    if (!nextVideo) {
+      nextCam.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    if ("contentHint" in nextVideo) {
+      try {
+        nextVideo.contentHint = "motion";
+      } catch {
+        // ignore
+      }
+    }
+
+    this.displayStream = nextCam;
+    const currentAudio = this.outboundStream?.getAudioTracks()[0] ?? this.rebuildOutboundAudio();
+    this.outboundStream = new MediaStream([nextVideo, ...(currentAudio ? [currentAudio] : [])]);
+
+    for (const pc of this.hostPcs.values()) {
+      const videoSender = pc.getSenders().find((s) => s.track?.kind === "video");
+      if (videoSender) await videoSender.replaceTrack(nextVideo).catch(() => undefined);
+    }
+
+    const streamId = state.activeStreamId;
+    nextVideo.onended = () => {
+      if (useStreamStore.getState().activeStreamId === streamId) {
+        void this.stopHosting(room);
+      }
+    };
+
+    useStreamStore.getState().patch({
+      localStream: new MediaStream([nextVideo]),
+      facingMode: resolvedFacing,
+    });
+  }
+
   async switchSource(room: Room) {
     const state = useStreamStore.getState();
     if (state.mode !== "hosting" || !state.activeStreamId) return;
+    if (state.source === "camera") {
+      await this.switchCamera(room);
+      return;
+    }
 
     let nextDisplay: MediaStream;
     try {
@@ -238,26 +443,35 @@ class StreamEngine {
     }
 
     // Stop previous display tracks
-    this.displayStream?.getTracks().forEach((t) => t.stop());
+    this.displayStream?.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
     this.displayStream = nextDisplay;
 
+    useStreamStore.getState().patch({ systemAudioMuted: false });
     const nextAudio = this.rebuildOutboundAudio();
     const outbound = new MediaStream([nextVideo, ...(nextAudio ? [nextAudio] : [])]);
     this.outboundStream = outbound;
 
     const hasSystemAudio = nextDisplay.getAudioTracks().length > 0;
     const hasAudio = hasSystemAudio || state.hasMicAudio;
+    const myPeerId = useStreamStore.getState().peerId;
+    const streamId = state.activeStreamId;
 
     // Hot-swap video & audio tracks on every active viewer connection!
-    for (const pc of this.hostPcs.values()) {
+    for (const [viewerPeerId, pc] of this.hostPcs.entries()) {
       const senders = pc.getSenders();
       const videoSender = senders.find((s) => s.track?.kind === "video");
       if (videoSender) await videoSender.replaceTrack(nextVideo).catch(() => undefined);
       const audioSender = senders.find((s) => s.track?.kind === "audio");
-      if (audioSender && nextAudio) await audioSender.replaceTrack(nextAudio).catch(() => undefined);
+      if (audioSender && nextAudio) {
+        await audioSender.replaceTrack(nextAudio).catch(() => undefined);
+      } else if (!audioSender && nextAudio && myPeerId) {
+        await this.createOfferForViewer(room, streamId, myPeerId, viewerPeerId);
+      }
     }
 
-    const streamId = state.activeStreamId;
     nextVideo.onended = () => {
       if (useStreamStore.getState().activeStreamId === streamId) {
         void this.stopHosting(room);
@@ -277,7 +491,13 @@ class StreamEngine {
     const state = useStreamStore.getState();
     if (state.mode !== "hosting" || !state.hasSystemAudio) return;
     const nextMuted = !state.systemAudioMuted;
-    if (this.systemGain) this.systemGain.gain.value = nextMuted ? 0 : 1;
+    if (this.systemGain) {
+      this.systemGain.gain.value = nextMuted ? 0 : 1;
+    } else {
+      this.displayStream?.getAudioTracks().forEach((t) => {
+        t.enabled = !nextMuted;
+      });
+    }
     useStreamStore.getState().patch({ systemAudioMuted: nextMuted });
     if (state.activeStreamId) {
       const hasAudio = (!nextMuted && state.hasSystemAudio) || (!state.micMuted && state.hasMicAudio);
@@ -295,18 +515,23 @@ class StreamEngine {
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
         this.micStream = mic;
+        useStreamStore.getState().patch({ hasMicAudio: true, micMuted: false });
         const mixedAudio = this.rebuildOutboundAudio();
         const videoTrack = this.displayStream?.getVideoTracks()[0];
         if (videoTrack) {
           this.outboundStream = new MediaStream([videoTrack, ...(mixedAudio ? [mixedAudio] : [])]);
         }
         if (mixedAudio) {
-          for (const pc of this.hostPcs.values()) {
+          const myPeerId = useStreamStore.getState().peerId;
+          for (const [viewerPeerId, pc] of this.hostPcs.entries()) {
             const audioSender = pc.getSenders().find((s) => s.track?.kind === "audio");
-            if (audioSender) await audioSender.replaceTrack(mixedAudio).catch(() => undefined);
+            if (audioSender) {
+              await audioSender.replaceTrack(mixedAudio).catch(() => undefined);
+            } else if (myPeerId) {
+              await this.createOfferForViewer(room, state.activeStreamId, myPeerId, viewerPeerId);
+            }
           }
         }
-        useStreamStore.getState().patch({ hasMicAudio: true, micMuted: false });
         void streamApi.update(room, { streamId: state.activeStreamId, hasAudio: true }).catch(() => undefined);
         sileo.success({ title: "Microphone enabled" });
       } catch {
@@ -316,7 +541,13 @@ class StreamEngine {
     }
 
     const nextMuted = !state.micMuted;
-    if (this.micGain) this.micGain.gain.value = nextMuted ? 0 : 1;
+    if (this.micGain) {
+      this.micGain.gain.value = nextMuted ? 0 : 1;
+    } else {
+      this.micStream?.getAudioTracks().forEach((t) => {
+        t.enabled = !nextMuted;
+      });
+    }
     useStreamStore.getState().patch({ micMuted: nextMuted });
     const hasAudio = (!state.systemAudioMuted && state.hasSystemAudio) || (!nextMuted && state.hasMicAudio);
     void streamApi.update(room, { streamId: state.activeStreamId, hasAudio }).catch(() => undefined);

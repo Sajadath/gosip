@@ -17,6 +17,7 @@ import { AudioEngine } from "./AudioEngine";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
 import { DeleteLeaveDialog } from "./DeleteLeaveDialog";
+import { ForwardDialog } from "./ForwardDialog";
 import { Lightbox } from "./Lightbox";
 import { MessageList, type MessageListHandle } from "./MessageList";
 import { EmojiSheet } from "./reactions/EmojiSheet";
@@ -189,6 +190,7 @@ function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
       {!info.isDraft && <GoLiveDialog room={room} />}
       <DeleteConfirmation room={room} />
       <DeleteLeaveDialog activeRoomId={room} />
+      <ForwardDialog room={room} />
       <EmojiSheet room={room} />
       <Lightbox />
       <AudioEngine />

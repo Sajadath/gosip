@@ -329,7 +329,7 @@ export function ChatHeader({
 
           {canStream && (
             <IconButton
-              label={streamMode === "hosting" ? "Open your live stream" : "Share screen live"}
+              label={streamMode === "hosting" ? "Open your live stream" : "Go live"}
               tooltipSide="bottom"
               onClick={() => {
                 if (streamMode === "hosting") setStreamLayout("theater");

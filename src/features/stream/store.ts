@@ -7,6 +7,8 @@ export type StreamMode = "idle" | "hosting" | "watching";
 export type StreamLayout = "theater" | "mini" | "fullscreen";
 export type StreamConnectionState = "idle" | "connecting" | "connected" | "failed";
 export type StreamQuality = "720p30" | "1080p60";
+export type StreamSource = "screen" | "camera";
+export type CameraFacingMode = "user" | "environment";
 
 export interface StreamChatPopup {
   id: string;
@@ -36,6 +38,8 @@ interface StreamStoreState {
   viewerVolume: number;
   viewerMuted: boolean;
   quality: StreamQuality;
+  source: StreamSource;
+  facingMode: CameraFacingMode;
   goLiveOpen: boolean;
 
   setRoom: (room: Room | null) => void;
@@ -65,6 +69,8 @@ const sessionDefaults = {
   hasMicAudio: false,
   systemAudioMuted: false,
   micMuted: false,
+  source: "screen" as StreamSource,
+  facingMode: "user" as CameraFacingMode,
   popups: [] as StreamChatPopup[],
 };
 

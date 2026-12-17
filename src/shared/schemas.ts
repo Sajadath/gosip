@@ -193,6 +193,17 @@ export const leaveRoomSchema = z.object({
   deleteForEveryone: z.boolean().optional().default(false),
 });
 
+export const forwardMessageSchema = z
+  .object({
+    targetRoomIds: z.array(z.string().min(1).max(80)).max(20).optional().default([]),
+    targetUserIds: z.array(idSchema).max(20).optional().default([]),
+    comment: z.string().max(LIMITS.maxTextLength).optional().default(""),
+  })
+  .refine(
+    (value) => value.targetRoomIds.length + value.targetUserIds.length > 0,
+    "Select at least one chat or person to forward to",
+  );
+
 export const kickMemberSchema = z.object({
   ban: z.boolean().optional().default(false),
   reason: z.string().trim().max(160).optional().default(""),

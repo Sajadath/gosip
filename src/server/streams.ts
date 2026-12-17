@@ -125,7 +125,7 @@ export async function startRoomStream({
 
   const streamId = createId(14);
   const messageId = createId();
-  const cleanTitle = title?.trim() || `${host.displayName}'s screen`;
+  const cleanTitle = title?.trim() || `${host.displayName}'s live stream`;
   const startedAt = new Date();
 
   const createdMsg = await prisma.message.create({

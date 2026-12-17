@@ -15,7 +15,23 @@ export interface EmojiInputHandle {
   focus: (options?: FocusOptions) => void;
   insertEmoji: (emoji: string, options?: { focus?: boolean }) => void;
   insertText: (text: string, options?: { focus?: boolean }) => void;
+  insertMention: (username: string) => void;
   clear: () => void;
+}
+
+const MENTION_TRIGGER_RE = /(?:^|\s)@([a-zA-Z0-9_]{0,24})$/;
+
+function detectMentionAtRange(root: HTMLElement, range: Range | null): { query: string; textNode: Text; startOffset: number; endOffset: number } | null {
+  if (!range || !range.collapsed || !root.contains(range.startContainer)) return null;
+  if (range.startContainer.nodeType !== Node.TEXT_NODE) return null;
+  const textNode = range.startContainer as Text;
+  const before = textNode.data.slice(0, range.startOffset);
+  const match = MENTION_TRIGGER_RE.exec(before);
+  if (!match) return null;
+  const query = match[1];
+  const atIndex = before.lastIndexOf("@");
+  if (atIndex === -1) return null;
+  return { query, textNode, startOffset: atIndex, endOffset: range.startOffset };
 }
 
 function createAppleEmojiElement(emoji: string): HTMLImageElement {
@@ -231,6 +247,8 @@ export function EmojiInput({
   onChange,
   onSubmit,
   onEscape,
+  onKeyDownIntercept,
+  onMentionQuery,
   onPasteFiles,
   placeholder,
   placeholderClassName,
@@ -243,6 +261,8 @@ export function EmojiInput({
   onChange: (next: string) => void;
   onSubmit: () => void;
   onEscape?: () => void;
+  onKeyDownIntercept?: (event: KeyboardEvent<HTMLDivElement>) => boolean;
+  onMentionQuery?: (query: string | null) => void;
   onPasteFiles?: (files: File[]) => void;
   placeholder: string;
   placeholderClassName?: string;
@@ -272,11 +292,17 @@ export function EmojiInput({
       const el = editorRef.current;
       if (!el) return;
       const cloned = cloneRangeIfInside(el);
-      if (cloned) savedRangeRef.current = cloned;
+      if (cloned) {
+        savedRangeRef.current = cloned;
+        if (onMentionQuery) {
+          const hit = detectMentionAtRange(el, cloned);
+          onMentionQuery(hit ? hit.query : null);
+        }
+      }
     };
     document.addEventListener("selectionchange", onSelectionChange);
     return () => document.removeEventListener("selectionchange", onSelectionChange);
-  }, []);
+  }, [onMentionQuery]);
 
   const emitChange = (el: HTMLElement) => {
     const next = serializeEditor(el);
@@ -374,12 +400,52 @@ export function EmojiInput({
         return { fragment, lastNode };
       }, options);
     },
+    insertMention: (username: string) => {
+      const el = editorRef.current;
+      if (!el) return;
+      const range = cloneRangeIfInside(el) ?? savedRangeRef.current;
+      const hit = detectMentionAtRange(el, range);
+      const replacement = `@${username} `;
+
+      if (hit) {
+        const { textNode, startOffset, endOffset } = hit;
+        const before = textNode.data.slice(0, startOffset);
+        const after = textNode.data.slice(endOffset);
+        textNode.data = `${before}${replacement}${after}`;
+        const nextOffset = startOffset + replacement.length;
+        const nextRange = document.createRange();
+        nextRange.setStart(textNode, nextOffset);
+        nextRange.collapse(true);
+        savedRangeRef.current = nextRange.cloneRange();
+        el.focus({ preventScroll: true });
+        const selection = window.getSelection();
+        if (selection) {
+          selection.removeAllRanges();
+          selection.addRange(nextRange);
+        }
+        onMentionQuery?.(null);
+        emitChange(el);
+        return;
+      }
+
+      insertFragmentAtCaret(
+        () => {
+          const fragment = document.createDocumentFragment();
+          const tn = document.createTextNode(replacement);
+          fragment.appendChild(tn);
+          return { fragment, lastNode: tn };
+        },
+        { focus: true },
+      );
+      onMentionQuery?.(null);
+    },
     clear: () => {
       const el = editorRef.current;
       if (!el) return;
       el.replaceChildren();
       savedRangeRef.current = null;
       lastValueRef.current = "";
+      onMentionQuery?.(null);
     },
   }));
 
@@ -419,6 +485,8 @@ export function EmojiInput({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || composingRef.current) return;
 
+    if (onKeyDownIntercept?.(event)) return;
+
     if (event.key === "Escape") {
       event.preventDefault();
       onEscape?.();
@@ -447,7 +515,12 @@ export function EmojiInput({
       if (s !== el.lastChild || !precededByBr) s.remove();
     }
     upgradeOsEmojisInPlace(el);
-    savedRangeRef.current = cloneRangeIfInside(el);
+    const currentRange = cloneRangeIfInside(el);
+    savedRangeRef.current = currentRange;
+    if (onMentionQuery) {
+      const hit = detectMentionAtRange(el, currentRange);
+      onMentionQuery(hit ? hit.query : null);
+    }
     emitChange(el);
   };
 

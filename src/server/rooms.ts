@@ -169,7 +169,11 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
 }
 
 /** Pushes personalized room.upsert updates to every member of a room over the global user SSE stream. */
-export async function broadcastRoomUpsertToMembers(room: PrismaRoom, memberIds?: string[]) {
+export async function broadcastRoomUpsertToMembers(
+  room: PrismaRoom,
+  memberIds?: string[],
+  options: { addedBy?: string; isNew?: boolean } = {},
+) {
   const ids =
     memberIds ??
     (
@@ -183,7 +187,12 @@ export async function broadcastRoomUpsertToMembers(room: PrismaRoom, memberIds?:
     ids.map(async (uid) => {
       try {
         const info = await buildRoomInfo(room, uid);
-        publishToUser(uid, { type: "inbox.room.upsert", room: info });
+        publishToUser(uid, {
+          type: "inbox.room.upsert",
+          room: info,
+          ...(options.addedBy ? { addedBy: options.addedBy } : {}),
+          ...(options.isNew ? { isNew: true } : {}),
+        });
       } catch {
         // ignore individual delivery failures
       }
@@ -452,7 +461,13 @@ export async function createGroup({
         members: {
           create: [
             { id: createId(16), userId: creator.id, role: "owner", canAddMembers: true },
-            ...extraUsers.map((u) => ({ id: createId(16), userId: u.id, role: "member", canAddMembers: false })),
+            ...extraUsers.map((u) => ({
+              id: createId(16),
+              userId: u.id,
+              role: "member",
+              canAddMembers: false,
+              lastReadAt: new Date(0),
+            })),
           ],
         },
       },
@@ -461,9 +476,10 @@ export async function createGroup({
     const creatorInfo = await buildRoomInfo(room, creator.id);
     publishToUser(creator.id, { type: "inbox.room.upsert", room: creatorInfo });
     if (extraUsers.length > 0) {
-      void broadcastRoomUpsertToMembers(
+      await broadcastRoomUpsertToMembers(
         room,
         extraUsers.map((u) => u.id),
+        { addedBy: creator.displayName, isNew: true },
       );
     }
     return creatorInfo;
@@ -518,7 +534,7 @@ export async function getOrCreateDm(viewerId: string, targetUserId: string): Pro
         members: {
           create: [
             { id: createId(16), userId: viewerId, role: "member" },
-            { id: createId(16), userId: targetUserId, role: "member" },
+            { id: createId(16), userId: targetUserId, role: "member", lastReadAt: new Date(0) },
           ],
         },
       },
@@ -534,7 +550,7 @@ export async function getOrCreateDm(viewerId: string, targetUserId: string): Pro
       prisma.roomMember.upsert({
         where: { roomId_userId: { roomId: room.id, userId: targetUserId } },
         update: {},
-        create: { id: createId(16), roomId: room.id, userId: targetUserId, role: "member" },
+        create: { id: createId(16), roomId: room.id, userId: targetUserId, role: "member", lastReadAt: new Date(0) },
       }),
     ]);
   }
@@ -621,7 +637,7 @@ export async function updateGroup(
 
   const info = await buildRoomInfo(updated, actorId);
   getHub(room.id).publish({ type: "room.updated", room: info });
-  void broadcastRoomUpsertToMembers(updated);
+  await broadcastRoomUpsertToMembers(updated);
   return info;
 }
 
@@ -648,7 +664,7 @@ export async function updateGroupAvatar(roomId: Room, actorId: string, newAvatar
 
   const info = await buildRoomInfo(updated, actorId);
   getHub(access.room.id).publish({ type: "room.updated", room: info });
-  void broadcastRoomUpsertToMembers(updated);
+  await broadcastRoomUpsertToMembers(updated);
   return info;
 }
 
@@ -676,12 +692,23 @@ export async function addMemberToGroup(roomId: Room, actorId: string, targetUser
     prisma.roomMember.upsert({
       where: { roomId_userId: { roomId: access.room.id, userId: targetUser.id } },
       update: {},
-      create: { id: createId(16), roomId: access.room.id, userId: targetUser.id, role: "member", canAddMembers: false },
+      create: {
+        id: createId(16),
+        roomId: access.room.id,
+        userId: targetUser.id,
+        role: "member",
+        canAddMembers: false,
+        lastReadAt: new Date(0),
+      },
     }),
   ]);
 
+  const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { displayName: true } });
   getHub(access.room.id).announceMembers();
-  void broadcastRoomUpsertToMembers(access.room, [targetUser.id]);
+  await broadcastRoomUpsertToMembers(access.room, [targetUser.id], {
+    addedBy: actor?.displayName,
+    isNew: true,
+  });
 }
 
 export async function removeMemberFromGroup(
@@ -804,6 +831,7 @@ export async function markRoomRead(roomId: Room, userId: string): Promise<string
     data: { lastReadAt: now },
   });
   const iso = now.toISOString();
+  getHub(access.room.id).publish({ type: "room.read", userId, lastReadAt: iso });
   publishToUser(userId, { type: "inbox.room.read", roomId: access.room.id, lastReadAt: iso });
   return iso;
 }
