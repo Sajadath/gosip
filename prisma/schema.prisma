@@ -54,6 +54,8 @@ model Room {
   dmKey           String?  @unique
   ownerId         String?
   pinnedMessageId String?
+  passwordHash    String?
+  allowMemberAdd  Boolean  @default(false)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @default(now()) @updatedAt
 
@@ -67,12 +69,16 @@ model Room {
 }
 
 model RoomMember {
-  id         String   @id
-  roomId     String
-  userId     String
-  role       String   @default("member") // "owner" | "admin" | "member"
-  joinedAt   DateTime @default(now())
-  lastReadAt DateTime @default(now())
+  id            String    @id
+  roomId        String
+  userId        String
+  role          String    @default("member") // "owner" | "admin" | "member"
+  canAddMembers Boolean   @default(false)
+  mutedUntil    DateTime?
+  hidden        Boolean   @default(false)
+  clearedAt     DateTime?
+  joinedAt      DateTime  @default(now())
+  lastReadAt    DateTime  @default(now())
 
   room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

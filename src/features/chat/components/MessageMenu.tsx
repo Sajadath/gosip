@@ -2,12 +2,14 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDownToLine, Copy, Link2, Pencil, Pin, Plus, Reply, RotateCw, Trash2 } from "lucide-react";
-import { ContextMenu, DropdownMenu } from "radix-ui";
-import type { ReactNode } from "react";
+import { ContextMenu, Dialog, DropdownMenu } from "radix-ui";
+import { useRef, useState, type ReactNode } from "react";
 import { sileo } from "sileo";
+import { AppleEmoji, EmojiText } from "@/components/ui/AppleEmoji";
 import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
 import { useAuth } from "@/features/auth/store";
-import { copyText } from "@/lib/clipboard";
+import { useCoarsePointer } from "@/hooks/useMediaQuery";
+import { copyText, vibrate } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatFullDateTime } from "@/lib/format";
 import type { Message, Room } from "@/shared/chat";
@@ -15,9 +17,9 @@ import { downloadUrl, roomsApi } from "../api";
 import { removeMessage } from "../cache";
 import { useSend } from "../hooks/useMessageActions";
 import { hasReacted, useToggleReaction } from "../hooks/useReactions";
-import { useQuickReactions } from "./reactions/QuickReactions";
 import { useComposer } from "../stores/composer";
 import { useRoomUi } from "../stores/room";
+import { useQuickReactions } from "./reactions/QuickReactions";
 
 export interface MenuAction {
   key: string;
@@ -49,6 +51,7 @@ export function useMessageMenuActions(room: Room, message: Message): MenuAction[
   const isStaff = roomInfo?.myRole === "owner" || roomInfo?.myRole === "admin";
   const canPin =
     delivered &&
+    !roomInfo?.isDraft &&
     (roomInfo?.kind === "saved" || roomInfo?.kind === "dm" || (roomInfo?.kind === "group" && isStaff));
   const isPinned = roomInfo?.pinnedMessage?.id === message.id;
   const canDelete = message.status === "failed" || (message.status !== "sending" && (isMine || isStaff));
@@ -151,18 +154,18 @@ function ReactionRow({ room, message, Menu }: { room: Room; message: Message; Me
   const emojis = useQuickReactions();
   return (
     <>
-      <div className="flex items-center gap-0.5 px-0.5 pb-1">
+      <div className="flex flex-wrap items-center justify-between gap-0.5 px-0.5 pb-1">
         {emojis.map((emoji) => (
           <Menu.Item
             key={emoji}
             aria-label={`React with ${emoji}`}
             onSelect={() => react(message, emoji)}
             className={cn(
-              "flex size-9 cursor-pointer select-none items-center justify-center rounded-full text-[22px] leading-none outline-none transition-transform duration-100 data-[highlighted]:scale-110 data-[highlighted]:bg-raised",
+              "flex size-9 cursor-pointer select-none items-center justify-center rounded-full outline-none transition-transform duration-100 data-[highlighted]:scale-115 data-[highlighted]:bg-raised",
               user && hasReacted(message, emoji, user.id) && "bg-accent-subtle",
             )}
           >
-            {emoji}
+            <AppleEmoji emoji={emoji} size={22} decorative />
           </Menu.Item>
         ))}
         <Menu.Item
@@ -206,6 +209,144 @@ function MenuBody({ room, message, Menu: primitives }: { room: Room; message: Me
   );
 }
 
+/**
+ * Telegram/iOS-style responsive action sheet for touch/mobile long-press.
+ * Strictly viewport-contained so it NEVER clips or overflows off any mobile screen.
+ */
+function MobileMessageSheet({
+  room,
+  message,
+  open,
+  onOpenChange,
+}: {
+  room: Room;
+  message: Message;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const actions = useMessageMenuActions(room, message);
+  const react = useToggleReaction(room);
+  const { user } = useAuth();
+  const emojis = useQuickReactions();
+
+  const regular = actions.filter((a) => !a.danger);
+  const destructive = actions.filter((a) => a.danger);
+
+  const previewText =
+    message.text ||
+    (message.attachment
+      ? message.attachment.voice
+        ? "Voice message"
+        : message.attachment.fileName
+      : message.stream
+        ? message.stream.title
+        : "Message");
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[140] bg-scrim backdrop-blur-[4px] data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed inset-x-0 bottom-0 z-[141] mx-auto flex max-h-[86dvh] w-full max-w-[400px] flex-col gap-2.5 px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-3 outline-none data-[state=open]:animate-sheet-in data-[state=closed]:animate-sheet-out"
+        >
+          <Dialog.Title className="sr-only">Message actions</Dialog.Title>
+
+          {/* Compact message context preview */}
+          <div className="tg-menu shrink-0 rounded-[18px] px-3.5 py-2.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="truncate text-xs font-semibold text-accent-text" dir="auto">
+                {message.sender.name}
+              </span>
+              <span className="shrink-0 text-[10.5px] tabular-nums text-subtle">
+                {formatFullDateTime(message.createdAt)}
+              </span>
+            </div>
+            <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-ink" dir="auto">
+              <EmojiText text={previewText} emojiSize={16} />
+            </p>
+          </div>
+
+          {/* Viewport-safe Apple Emoji quick reaction pill */}
+          {!message.status && (
+            <div className="tg-menu flex shrink-0 items-center justify-between gap-1 overflow-x-auto rounded-full px-2 py-1.5">
+              {emojis.map((emoji) => {
+                const active = !!user && hasReacted(message, emoji, user.id);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    aria-label={`React with ${emoji}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      vibrate(8);
+                      react(message, emoji);
+                      onOpenChange(false);
+                    }}
+                    className={cn(
+                      "flex size-10 shrink-0 items-center justify-center rounded-full transition-transform duration-100 active:scale-90",
+                      active ? "bg-accent-subtle ring-1 ring-inset ring-accent-text/45" : "hover:bg-raised",
+                    )}
+                  >
+                    <AppleEmoji emoji={emoji} size={25} decorative />
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                aria-label="More reactions"
+                onClick={() => {
+                  onOpenChange(false);
+                  window.setTimeout(() => useRoomUi.getState().openPicker(message), 60);
+                }}
+                className="flex size-9 shrink-0 items-center justify-center rounded-full bg-raised text-muted transition-colors active:scale-90 active:text-ink"
+              >
+                <Plus className="size-4.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Touch-friendly scrollable actions card */}
+          <div className="tg-menu min-h-0 overflow-y-auto overscroll-contain rounded-[20px] p-1.5">
+            {regular.map((action) => (
+              <button
+                key={action.key}
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  action.onSelect();
+                }}
+                className="flex h-11 w-full items-center gap-3 rounded-[14px] px-3 text-left text-[15px] font-medium text-ink transition-colors active:bg-raised [&_svg]:size-[18px] [&_svg]:text-muted"
+              >
+                {action.icon}
+                <span>{action.label}</span>
+              </button>
+            ))}
+            {destructive.length > 0 && regular.length > 0 && <div className={menuSeparatorClass} />}
+            {destructive.map((action) => (
+              <button
+                key={action.key}
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  action.onSelect();
+                }}
+                className="flex h-11 w-full items-center gap-3 rounded-[14px] px-3 text-left text-[15px] font-medium text-danger transition-colors active:bg-danger-subtle [&_svg]:size-[18px] [&_svg]:text-danger"
+              >
+                {action.icon}
+                <span>{action.label}</span>
+              </button>
+            ))}
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+const LONG_PRESS_MS = 420;
+const MOVE_CANCEL_PX = 10;
+
 export function MessageContextMenu({
   room,
   message,
@@ -215,11 +356,74 @@ export function MessageContextMenu({
   message: Message;
   children: ReactNode;
 }) {
+  const coarsePointer = useCoarsePointer();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const startPosRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    startPosRef.current = null;
+  };
+
+  if (coarsePointer) {
+    return (
+      <>
+        <div
+          className="min-w-0 max-w-full"
+          onPointerDown={(event) => {
+            if (!event.isPrimary) return;
+            suppressClickRef.current = false;
+            startPosRef.current = { x: event.clientX, y: event.clientY };
+            timerRef.current = window.setTimeout(() => {
+              timerRef.current = null;
+              suppressClickRef.current = true;
+              vibrate(14);
+              setSheetOpen(true);
+            }, LONG_PRESS_MS);
+          }}
+          onPointerMove={(event) => {
+            const start = startPosRef.current;
+            if (!start || timerRef.current === null) return;
+            if (
+              Math.abs(event.clientX - start.x) > MOVE_CANCEL_PX ||
+              Math.abs(event.clientY - start.y) > MOVE_CANCEL_PX
+            ) {
+              clearTimer();
+            }
+          }}
+          onPointerUp={clearTimer}
+          onPointerCancel={clearTimer}
+          onClickCapture={(event) => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            clearTimer();
+            vibrate(12);
+            setSheetOpen(true);
+          }}
+        >
+          {children}
+        </div>
+        <MobileMessageSheet room={room} message={message} open={sheetOpen} onOpenChange={setSheetOpen} />
+      </>
+    );
+  }
+
   return (
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal>
-        <ContextMenu.Content className={menuContentClass} collisionPadding={12}>
+        <ContextMenu.Content className={menuContentClass} collisionPadding={16}>
           <MenuBody room={room} message={message} Menu={ContextMenu} />
         </ContextMenu.Content>
       </ContextMenu.Portal>
@@ -242,7 +446,7 @@ export function MessageDropdownMenu({
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className={menuContentClass} align={align} sideOffset={6} collisionPadding={12}>
+        <DropdownMenu.Content className={menuContentClass} align={align} sideOffset={6} collisionPadding={16}>
           <MenuBody room={room} message={message} Menu={DropdownMenu} />
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

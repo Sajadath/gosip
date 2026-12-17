@@ -6,9 +6,10 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { sileo } from "sileo";
 import { Spinner } from "@/components/ui/Spinner";
-import { ApiError, roomsApi } from "@/features/chat/api";
+import { ApiError, extractPasswordPreview, roomsApi } from "@/features/chat/api";
 import { cn } from "@/lib/cn";
-import { normalizeRoomCode } from "@/shared/chat";
+import { normalizeRoomCode, type RoomJoinPreview } from "@/shared/chat";
+import { RoomPasswordDialog } from "./RoomPasswordGate";
 
 function formatCodeInput(raw: string) {
   if (raw.includes("/")) return raw;
@@ -21,6 +22,7 @@ export function JoinRoomForm({ className }: { className?: string }) {
   const queryClient = useQueryClient();
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
+  const [passwordPrompt, setPasswordPrompt] = useState<{ code: string; preview: RoomJoinPreview } | null>(null);
   const code = normalizeRoomCode(value);
 
   const submit = async (event: FormEvent) => {
@@ -39,6 +41,12 @@ export function JoinRoomForm({ className }: { className?: string }) {
         router.push(`/auth?next=${encodeURIComponent(`/r/${code}`)}`);
         return;
       }
+      const preview = extractPasswordPreview(error);
+      if (preview) {
+        setPasswordPrompt({ code, preview });
+        setPending(false);
+        return;
+      }
       sileo.error({
         title: error instanceof ApiError && error.status === 404 ? "Group not found" : "Couldn't join group",
         description:
@@ -51,39 +59,47 @@ export function JoinRoomForm({ className }: { className?: string }) {
   };
 
   return (
-    <form
-      onSubmit={submit}
-      className={cn(
-        "flex items-center gap-2 rounded-full bg-input-pill p-1 pl-3.5 ring-1 ring-inset ring-line transition-[background-color,box-shadow] duration-150 focus-within:bg-surface focus-within:ring-accent",
-        className,
-      )}
-    >
-      <KeyRound className="size-4 shrink-0 text-subtle" aria-hidden="true" />
-      <input
-        name="roomCode"
-        value={value}
-        onChange={(event) => setValue(formatCodeInput(event.target.value))}
-        placeholder="Invite code (e.g. k7mq-2xpa-9tfz)…"
-        aria-label="Group invite code"
-        autoComplete="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        enterKeyHint="go"
-        className="h-9 min-w-0 flex-1 bg-transparent font-mono text-sm tracking-wide text-ink outline-none placeholder:font-sans placeholder:tracking-normal placeholder:text-subtle"
-      />
-      <button
-        type="submit"
-        disabled={!value || pending}
-        aria-label="Join group"
+    <>
+      <form
+        onSubmit={submit}
         className={cn(
-          "flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150",
-          code ? "bg-accent text-accent-ink hover:bg-accent-hover" : "bg-surface text-muted",
-          "disabled:opacity-50",
+          "flex items-center gap-2 rounded-full bg-input-pill p-1 pl-3.5 ring-1 ring-inset ring-line transition-[background-color,box-shadow] duration-150 focus-within:bg-surface focus-within:ring-accent",
+          className,
         )}
       >
-        {pending ? <Spinner className="size-3.5" /> : <ArrowRight className="size-3.5" aria-hidden="true" />}
-        <span className="hidden sm:inline">Join</span>
-      </button>
-    </form>
+        <KeyRound className="size-4 shrink-0 text-subtle" aria-hidden="true" />
+        <input
+          name="roomCode"
+          value={value}
+          onChange={(event) => setValue(formatCodeInput(event.target.value))}
+          placeholder="Invite code (e.g. k7mq-2xpa-9tfz)…"
+          aria-label="Group invite code"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          enterKeyHint="go"
+          className="h-9 min-w-0 flex-1 bg-transparent font-mono text-sm tracking-wide text-ink outline-none placeholder:font-sans placeholder:tracking-normal placeholder:text-subtle"
+        />
+        <button
+          type="submit"
+          disabled={!value || pending}
+          aria-label="Join group"
+          className={cn(
+            "flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-colors duration-150",
+            code ? "bg-accent text-accent-ink hover:bg-accent-hover" : "bg-surface text-muted",
+            "disabled:opacity-50",
+          )}
+        >
+          {pending ? <Spinner className="size-3.5" /> : <ArrowRight className="size-3.5" aria-hidden="true" />}
+          <span className="hidden sm:inline">Join</span>
+        </button>
+      </form>
+
+      <RoomPasswordDialog
+        preview={passwordPrompt?.preview ?? null}
+        inviteCode={passwordPrompt?.code ?? null}
+        onClose={() => setPasswordPrompt(null)}
+      />
+    </>
   );
 }

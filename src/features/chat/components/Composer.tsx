@@ -3,9 +3,9 @@
 import { Check, ClipboardPaste, Mic, Paperclip, Pencil, Reply, Smile, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Popover } from "radix-ui";
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type Ref } from "react";
-import TextareaAutosize from "react-textarea-autosize";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { sileo } from "sileo";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import { IconButton } from "@/components/ui/IconButton";
 import { useCoarsePointer } from "@/hooks/useMediaQuery";
 import { canReadClipboard, vibrate } from "@/lib/clipboard";
@@ -21,6 +21,7 @@ import type { StagedFile } from "../files";
 import { useComposer } from "../stores/composer";
 import { useUploads } from "../stores/uploads";
 import { KIND_LABEL, KindIcon } from "./attachments/kind";
+import { EmojiInput, type EmojiInputHandle } from "./EmojiInput";
 import { EmojiPanel } from "./reactions/EmojiPanel";
 import { popoverClass } from "./reactions/ReactionPopover";
 import { VoiceRecorderBar } from "./VoiceRecorderBar";
@@ -50,15 +51,15 @@ function EditBar({ room, onCancel }: { room: Room; onCancel: () => void }) {
           animate={{ height: "auto", opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
           transition={TRANSITION_COLLAPSE}
-          className="overflow-hidden border-b border-line"
+          className="overflow-hidden"
         >
-          <div className="flex items-center gap-2.5 px-3.5 py-2">
+          <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2">
             <Pencil className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
             <span className="w-[2.5px] self-stretch rounded-full bg-accent" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold text-accent-text">Edit message</p>
               <p className="truncate text-xs text-muted" dir="auto">
-                {editing.text}
+                <EmojiText text={editing.text} emojiSize={14} />
               </p>
             </div>
             <IconButton label="Cancel editing" size="icon-sm" onClick={onCancel}>
@@ -84,18 +85,21 @@ function ReplyBar({ room }: { room: Room }) {
           animate={{ height: "auto", opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
           transition={TRANSITION_COLLAPSE}
-          className="overflow-hidden border-b border-line"
+          className="overflow-hidden"
         >
-          <div className="flex items-center gap-2.5 px-3.5 py-2">
+          <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-2">
             <Reply className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
             <span className="w-[2.5px] self-stretch rounded-full bg-accent" aria-hidden="true" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold text-accent-text">Reply to {replyTo.sender.name}</p>
               <p className="truncate text-xs text-muted" dir="auto">
-                {replyTo.text ||
-                  (replyTo.attachment
-                    ? `${KIND_LABEL[replyTo.attachment.kind]} · ${replyTo.attachment.fileName}`
-                    : "")}
+                {replyTo.text ? (
+                  <EmojiText text={replyTo.text} emojiSize={14} />
+                ) : replyTo.attachment ? (
+                  `${KIND_LABEL[replyTo.attachment.kind]} · ${replyTo.attachment.fileName}`
+                ) : (
+                  ""
+                )}
               </p>
             </div>
             <IconButton label="Cancel reply" size="icon-sm" onClick={() => setReplyTo(room, undefined)}>
@@ -122,55 +126,57 @@ function AttachmentTray({ room }: { room: Room }) {
           animate={{ height: "auto", opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
           transition={TRANSITION_COLLAPSE}
-          className="overflow-hidden border-b border-line"
+          className="overflow-hidden"
         >
-          <div className="flex gap-2 overflow-x-auto px-3 py-2">
-            <AnimatePresence initial={false}>
-              {staged.map((item) => {
-                const kind = fileKind(item.file.name, item.file.type);
-                return (
-                  <motion.div
-                    key={item.id}
-                    layout
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.9 }}
-                    transition={SPRING_BOUNCY}
-                    className="group/chip relative flex h-14 shrink-0 items-center gap-2.5 overflow-hidden rounded-xl border border-line bg-input-pill pr-3"
-                    title={item.file.name}
-                  >
-                    {item.previewUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={item.previewUrl} alt="" className="h-full w-14 object-cover" />
-                    ) : (
-                      <span className="flex h-full w-12 items-center justify-center bg-accent-subtle text-accent-text">
-                        <KindIcon kind={kind} className="size-4" />
-                      </span>
-                    )}
-                    <span className="flex min-w-0 max-w-36 flex-col">
-                      <span className="truncate text-xs font-medium text-ink" dir="auto">
-                        {item.file.name}
-                      </span>
-                      <span className="text-[11px] tabular-nums text-subtle">{formatBytes(item.file.size)}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => unstage(room, item.id)}
-                      aria-label={`Remove ${item.file.name}`}
-                      className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-ink/80 text-canvas transition-colors hover:bg-danger hover:text-white"
+          <div className="border-b border-line">
+            <div className="flex gap-2 overflow-x-auto px-3 py-2">
+              <AnimatePresence initial={false}>
+                {staged.map((item) => {
+                  const kind = fileKind(item.file.name, item.file.type);
+                  return (
+                    <motion.div
+                      key={item.id}
+                      layout
+                      initial={{ opacity: 0, scale: 0.9 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.9 }}
+                      transition={SPRING_BOUNCY}
+                      className="group/chip relative flex h-14 shrink-0 items-center gap-2.5 overflow-hidden rounded-xl border border-line bg-input-pill pr-3"
+                      title={item.file.name}
                     >
-                      <X className="size-3" aria-hidden="true" />
-                    </button>
-                  </motion.div>
-                );
-              })}
-            </AnimatePresence>
+                      {item.previewUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={item.previewUrl} alt="" className="h-full w-14 object-cover" />
+                      ) : (
+                        <span className="flex h-full w-12 items-center justify-center bg-accent-subtle text-accent-text">
+                          <KindIcon kind={kind} className="size-4" />
+                        </span>
+                      )}
+                      <span className="flex min-w-0 max-w-36 flex-col">
+                        <span className="truncate text-xs font-medium text-ink" dir="auto">
+                          {item.file.name}
+                        </span>
+                        <span className="text-[11px] tabular-nums text-subtle">{formatBytes(item.file.size)}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => unstage(room, item.id)}
+                        aria-label={`Remove ${item.file.name}`}
+                        className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-ink/80 text-canvas transition-colors hover:bg-danger hover:text-white"
+                      >
+                        <X className="size-3" aria-hidden="true" />
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+            {staged.length > 1 && (
+              <p className="px-3.5 pb-2 text-[11px] tabular-nums text-subtle">
+                {staged.length} files · {formatBytes(total)} · caption goes with the first file
+              </p>
+            )}
           </div>
-          {staged.length > 1 && (
-            <p className="px-3.5 pb-2 text-[11px] tabular-nums text-subtle">
-              {staged.length} files · {formatBytes(total)} · caption goes with the first file
-            </p>
-          )}
         </motion.div>
       )}
     </AnimatePresence>
@@ -194,9 +200,8 @@ export function Composer({
   const send = useSend(room);
   const editMutation = useEditMessage(room);
   const emitTyping = useTypingEmitter(room);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const inputRef = useRef<EmojiInputHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const ignoreNextNewline = useRef(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [clipboardAvailable] = useState(canReadClipboard);
 
@@ -208,7 +213,7 @@ export function Composer({
     const composer = useComposer.getState();
     composer.setEditing(room, undefined);
     composer.setDraft(room, "");
-    if (textareaRef.current) textareaRef.current.value = "";
+    inputRef.current?.clear();
   };
 
   const sendVoice = async () => {
@@ -273,11 +278,11 @@ export function Composer({
   }, [recorder.state, emitTyping]);
 
   useEffect(() => {
-    if (focusSignal > 0) textareaRef.current?.focus({ preventScroll: true });
+    if (focusSignal > 0) inputRef.current?.focus({ preventScroll: true });
   }, [focusSignal]);
 
   useEffect(() => {
-    if (!coarsePointer) textareaRef.current?.focus({ preventScroll: true });
+    if (!coarsePointer) inputRef.current?.focus({ preventScroll: true });
   }, [coarsePointer, room]);
 
   const submit = () => {
@@ -297,8 +302,8 @@ export function Composer({
       }
       composer.setEditing(room, undefined);
       composer.setDraft(room, "");
-      if (textareaRef.current) textareaRef.current.value = "";
-      if (!coarsePointer) textareaRef.current?.focus();
+      inputRef.current?.clear();
+      if (!coarsePointer) inputRef.current?.focus({ preventScroll: true });
       return;
     }
 
@@ -310,65 +315,43 @@ export function Composer({
       send({ text: trimmed, replyTo: toReplyPreview(replyTo) });
     }
     composer.setDraft(room, "");
-    if (textareaRef.current) textareaRef.current.value = "";
+    inputRef.current?.clear();
     composer.setReplyTo(room, undefined);
     onSent();
-    if (!coarsePointer) textareaRef.current?.focus();
+    if (!coarsePointer && !emojiOpen) inputRef.current?.focus({ preventScroll: true });
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey || (!event.shiftKey && !coarsePointer))) {
-      event.preventDefault();
-      ignoreNextNewline.current = true;
-      window.setTimeout(() => {
-        ignoreNextNewline.current = false;
-      }, 60);
-      submit();
-    } else if (event.key === "Enter" && !event.shiftKey && !canSend) {
-      event.preventDefault();
-    } else if (event.key === "Escape") {
-      if (editing) cancelEditing();
-      else if (useComposer.getState().replyTo[room]) useComposer.getState().setReplyTo(room, undefined);
+  const handleEscape = () => {
+    if (emojiOpen) {
+      setEmojiOpen(false);
+    } else if (editing) {
+      cancelEditing();
+    } else if (useComposer.getState().replyTo[room]) {
+      useComposer.getState().setReplyTo(room, undefined);
     }
-  };
-
-  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = [...event.clipboardData.items]
-      .filter((item) => item.kind === "file")
-      .map((item) => item.getAsFile())
-      .filter((file): file is File => !!file);
-    if (files.length === 0) return;
-    event.preventDefault();
-    useComposer.getState().addFiles(room, files);
   };
 
   const pasteFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text.trim()) useComposer.getState().setDraft(room, (previous) => previous + text);
-      textareaRef.current?.focus();
+      if (text) {
+        inputRef.current?.insertText(text, { focus: true });
+      } else {
+        inputRef.current?.focus({ preventScroll: true });
+      }
     } catch {
       sileo.error({ title: "Clipboard access was blocked" });
     }
   };
 
+  /** Inserts an Apple iOS emoji into the input WITHOUT closing the emoji panel. */
   const insertEmoji = (emoji: string) => {
-    const el = textareaRef.current;
-    if (!el) {
+    if (inputRef.current) {
+      inputRef.current.insertEmoji(emoji, { focus: false });
+    } else {
       useComposer.getState().setDraft(room, (previous) => previous + emoji);
-      return;
     }
-    const start = el.selectionStart ?? draft.length;
-    const end = el.selectionEnd ?? draft.length;
-    const next = draft.slice(0, start) + emoji + draft.slice(end);
-    useComposer.getState().setDraft(room, next);
-    setEmojiOpen(false);
-    window.requestAnimationFrame(() => {
-      el.focus();
-      const cursor = start + emoji.length;
-      el.setSelectionRange(cursor, cursor);
-    });
+    if (!editing) emitTyping();
   };
 
   const actionKey = editing ? "save" : canSend || recording ? "send" : "mic";
@@ -425,29 +408,19 @@ export function Composer({
                   </IconButton>
                 )}
 
-                <TextareaAutosize
-                  ref={textareaRef}
-                  name="message"
+                <EmojiInput
+                  ref={inputRef}
                   value={draft}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    if ((ignoreNextNewline.current && next.trim() === "") || (draft === "" && next === "\n")) {
-                      event.target.value = "";
-                      ignoreNextNewline.current = false;
-                      return;
-                    }
+                  onChange={(next) => {
                     useComposer.getState().setDraft(room, next);
                     if (next.trim() && !editing) emitTyping();
                   }}
-                  onKeyDown={onKeyDown}
-                  onPaste={onPaste}
-                  minRows={1}
-                  maxRows={7}
-                  dir="auto"
-                  enterKeyHint={coarsePointer ? "enter" : "send"}
+                  onSubmit={submit}
+                  onEscape={handleEscape}
+                  onPasteFiles={(files) => useComposer.getState().addFiles(room, files)}
+                  coarsePointer={coarsePointer}
                   placeholder={editing ? "Edit message…" : staged.length > 0 ? "Add a caption…" : "Message"}
-                  aria-label={editing ? "Edit message" : "Message"}
-                  className="min-h-9 flex-1 resize-none bg-transparent px-1 py-1.5 text-[15px] leading-6 text-ink outline-none placeholder:text-subtle"
+                  ariaLabel={editing ? "Edit message" : "Message"}
                 />
 
                 {!draft && !editing && clipboardAvailable && staged.length === 0 && (
@@ -458,12 +431,33 @@ export function Composer({
 
                 <Popover.Root open={emojiOpen} onOpenChange={setEmojiOpen}>
                   <Popover.Trigger asChild>
-                    <IconButton label="Emoji" tooltip={!emojiOpen} className="text-muted">
+                    <IconButton
+                      label="Emoji"
+                      tooltip={!emojiOpen}
+                      aria-pressed={emojiOpen}
+                      className={cn(
+                        "text-muted",
+                        emojiOpen && "bg-accent-subtle text-accent-text hover:bg-accent-subtle hover:text-accent-text",
+                      )}
+                    >
                       <Smile aria-hidden="true" />
                     </IconButton>
                   </Popover.Trigger>
                   <Popover.Portal>
-                    <Popover.Content side="top" align="end" sideOffset={12} collisionPadding={12} className={popoverClass}>
+                    <Popover.Content
+                      side="top"
+                      align="end"
+                      sideOffset={12}
+                      collisionPadding={12}
+                      className={popoverClass}
+                      onFocusOutside={(event) => event.preventDefault()}
+                      onCloseAutoFocus={(event) => {
+                        if (!coarsePointer) {
+                          event.preventDefault();
+                          inputRef.current?.focus({ preventScroll: true });
+                        }
+                      }}
+                    >
                       <EmojiPanel onSelect={insertEmoji} autoFocus={!coarsePointer} />
                     </Popover.Content>
                   </Popover.Portal>

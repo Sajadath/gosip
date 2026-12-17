@@ -1,9 +1,28 @@
+"use client";
+
 import { Fragment } from "react";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import { cn } from "@/lib/cn";
 
 const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,:;!?)\]'])/gi;
 
-export function RichText({ text, mine }: { text: string; mine?: boolean }) {
+export function RichText({
+  text,
+  mine,
+  bare,
+}: {
+  text: string;
+  mine?: boolean;
+  bare?: boolean;
+}) {
+  if (bare) {
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        <EmojiText text={text} emojiSize={48} emojiClassName="!mx-0 !align-middle drop-shadow-sm" />
+      </span>
+    );
+  }
+
   const parts = text.split(URL_PATTERN);
   return (
     <>
@@ -25,7 +44,9 @@ export function RichText({ text, mine }: { text: string; mine?: boolean }) {
             {part}
           </a>
         ) : (
-          <Fragment key={index}>{part}</Fragment>
+          <Fragment key={index}>
+            <EmojiText text={part} emojiSize={20} />
+          </Fragment>
         ),
       )}
     </>

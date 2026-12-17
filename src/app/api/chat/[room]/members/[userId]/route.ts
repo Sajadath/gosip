@@ -4,7 +4,7 @@ import { requireAuth } from "@/server/auth";
 import { handler, json, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { getHub } from "@/server/realtime";
-import { listBannedMembers, removeMemberFromGroup, setMemberRole } from "@/server/rooms";
+import { listBannedMembers, removeMemberFromGroup, updateMemberPermissions } from "@/server/rooms";
 
 type Context = { params: Promise<{ room: string; userId: string }> };
 
@@ -15,8 +15,8 @@ export const PATCH = handler(async (request: NextRequest, { params }: Context) =
   const { room: roomId, userId } = await params;
   enforceRateLimit(`role:${user.id}`, 20, 60_000);
 
-  const { role } = updateMemberRoleSchema.parse(await readJson(request));
-  await setMemberRole(roomId, user.id, userId, role);
+  const patch = updateMemberRoleSchema.parse(await readJson(request));
+  await updateMemberPermissions(roomId, user.id, userId, patch);
   const members = await getHub(roomId).members();
   return json({ members });
 });

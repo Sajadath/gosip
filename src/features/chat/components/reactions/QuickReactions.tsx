@@ -2,6 +2,7 @@
 
 import { Plus } from "lucide-react";
 import { motion } from "motion/react";
+import { AppleEmoji } from "@/components/ui/AppleEmoji";
 import { useAuth } from "@/features/auth/store";
 import { cn } from "@/lib/cn";
 import { SPRING_BOUNCY } from "@/lib/motion";
@@ -42,11 +43,11 @@ export function QuickReactions({
           aria-label={`React with ${emoji}`}
           aria-pressed={hasReacted(message, emoji, clientId)}
           className={cn(
-            "flex size-9 items-center justify-center rounded-full text-[22px] leading-none transition-colors hover:bg-raised",
+            "flex size-9 items-center justify-center rounded-full transition-colors hover:bg-raised",
             hasReacted(message, emoji, clientId) && "bg-accent-subtle ring-1 ring-inset ring-accent-text/45",
           )}
         >
-          {emoji}
+          <AppleEmoji emoji={emoji} size={23} decorative />
         </motion.button>
       ))}
       <button

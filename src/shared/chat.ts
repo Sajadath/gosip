@@ -59,9 +59,29 @@ export interface RoomInfo {
   pinnedMessage?: PinnedMessagePreview | null;
   peer?: UserPublic | null;
   lastMessage?: LastMessagePreview | null;
+  hasPassword?: boolean;
+  allowMemberAdd?: boolean;
+  canAddMembers?: boolean;
+  muted?: boolean;
+  mutedUntil?: string | null;
+  unreadCount?: number;
+  /** Client-only flag for an unsent DM that has not been persisted in the database yet. */
+  isDraft?: boolean;
+  /** Peer user id when isDraft is true. */
+  draftPeerId?: string;
   createdAt?: string;
   updatedAt?: string;
   createdBy?: { id: string; name: string } | null;
+}
+
+export interface RoomJoinPreview {
+  id: Room;
+  title: string;
+  description?: string;
+  avatarUrl?: string | null;
+  memberCount: number;
+  hasPassword: boolean;
+  inviteCode: string;
 }
 
 export const PUBLIC_LOUNGE_ID = "public";
@@ -108,6 +128,8 @@ export const LIMITS = {
   minUsernameLength: 3,
   minPasswordLength: 8,
   maxPasswordLength: 128,
+  minRoomPasswordLength: 4,
+  maxRoomPasswordLength: 64,
   maxBioLength: 160,
   maxRoomTitleLength: 48,
   maxRoomDescriptionLength: 240,
@@ -227,6 +249,7 @@ export interface Member {
   bio?: string;
   avatarUrl: string | null;
   role: MemberRole;
+  canAddMembers?: boolean;
   online: boolean;
   joinedAt: string;
   lastSeenAt: string;
@@ -274,5 +297,17 @@ export type ServerEvent =
       signal: StreamSignalPayload;
     }
   | { type: "typing"; clientId: string; name: string; activity: Activity };
+
+export type UserServerEvent =
+  | { type: "user.ready"; userId: string }
+  | { type: "inbox.message.created"; roomId: Room; room: RoomInfo; message: Message }
+  | { type: "inbox.message.updated"; roomId: Room; room?: RoomInfo; message: Message }
+  | { type: "inbox.message.deleted"; roomId: Room; messageId: string; lastMessage?: LastMessagePreview | null }
+  | { type: "inbox.room.upsert"; room: RoomInfo }
+  | { type: "inbox.room.deleted"; roomId: Room }
+  | { type: "inbox.room.removed"; roomId: Room; banned: boolean; reason?: string; roomTitle?: string }
+  | { type: "inbox.room.read"; roomId: Room; lastReadAt: string }
+  | { type: "inbox.room.muted"; roomId: Room; muted: boolean; mutedUntil: string | null }
+  | { type: "inbox.presence"; userId: string; online: boolean; lastSeenAt: string };
 
 export type Activity = "typing" | "recording";

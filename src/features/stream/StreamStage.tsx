@@ -19,11 +19,14 @@ import {
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
+import { EmojiInput, type EmojiInputHandle } from "@/features/chat/components/EmojiInput";
 import { useSend } from "@/features/chat/hooks/useMessageActions";
 import { useMessages } from "@/features/chat/hooks/useMessages";
+import { useCoarsePointer } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/cn";
 import { formatTime, senderColor } from "@/lib/format";
 import { SPRING_BOUNCY, SPRING_PANEL, SPRING_SNAPPY } from "@/lib/motion";
@@ -53,7 +56,9 @@ function useLiveTimer(startedAt?: string) {
 function StreamSideChat({ room, roomTitle }: { room: Room; roomTitle: string }) {
   const { messages } = useMessages(room);
   const send = useSend(room);
+  const coarsePointer = useCoarsePointer();
   const [draft, setDraft] = useState("");
+  const inputRef = useRef<EmojiInputHandle>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   const visibleMessages = messages.slice(-60);
@@ -62,12 +67,17 @@ function StreamSideChat({ room, roomTitle }: { room: Room; roomTitle: string }) 
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [visibleMessages.length]);
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const submitMessage = () => {
     const text = draft.trim();
     if (!text) return;
     send({ text });
     setDraft("");
+    inputRef.current?.clear();
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    submitMessage();
   };
 
   return (
@@ -92,12 +102,15 @@ function StreamSideChat({ room, roomTitle }: { room: Room; roomTitle: string }) 
                 </span>
                 <span className="text-[10px] tabular-nums text-subtle">{formatTime(msg.createdAt)}</span>
                 <p className="mt-0.5 break-words text-[13px] leading-snug text-ink" dir="auto">
-                  {msg.text ||
-                    (msg.stream
-                      ? `Started stream: ${msg.stream.title}`
-                      : msg.attachment?.voice
-                        ? "Voice message"
-                        : msg.attachment?.fileName || "")}
+                  {msg.text ? (
+                    <EmojiText text={msg.text} emojiSize={17} />
+                  ) : msg.stream ? (
+                    `Started stream: ${msg.stream.title}`
+                  ) : msg.attachment?.voice ? (
+                    "Voice message"
+                  ) : (
+                    msg.attachment?.fileName || ""
+                  )}
                 </p>
               </div>
             </div>
@@ -107,14 +120,17 @@ function StreamSideChat({ room, roomTitle }: { room: Room; roomTitle: string }) 
       </div>
 
       <form onSubmit={submit} className="shrink-0 border-t border-line p-2.5">
-        <div className="flex items-center gap-1.5 rounded-full bg-input-pill p-1 pl-3.5 ring-1 ring-inset ring-line focus-within:ring-accent">
-          <input
-            type="text"
+        <div className="flex items-end gap-1.5 rounded-[20px] bg-input-pill p-1 pl-3 ring-1 ring-inset ring-line focus-within:ring-accent">
+          <EmojiInput
+            ref={inputRef}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={setDraft}
+            onSubmit={submitMessage}
+            coarsePointer={coarsePointer}
             placeholder="Send a message…"
-            dir="auto"
-            className="h-8 min-w-0 flex-1 bg-transparent text-xs text-ink outline-none placeholder:text-subtle"
+            placeholderClassName="top-1.5 text-xs leading-5"
+            ariaLabel="Stream chat message"
+            className="min-h-8 max-h-24 py-1.5 text-xs leading-5"
           />
           <button
             type="submit"
@@ -158,7 +174,7 @@ function FloatingChatPopups() {
                 {item.senderName}
               </span>
               <p className="line-clamp-2 break-words text-xs leading-snug text-white/95" dir="auto">
-                {item.text}
+                <EmojiText text={item.text} emojiSize={16} />
               </p>
             </div>
           </motion.div>
@@ -171,24 +187,35 @@ function FloatingChatPopups() {
 /** Quick inline chat bar shown in Fullscreen mode so viewers can message without exiting fullscreen. */
 function FullscreenQuickComposer({ room }: { room: Room }) {
   const send = useSend(room);
+  const coarsePointer = useCoarsePointer();
   const [text, setText] = useState("");
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const inputRef = useRef<EmojiInputHandle>(null);
+
+  const submitMessage = () => {
     const trimmed = text.trim();
     if (!trimmed) return;
     send({ text: trimmed });
     setText("");
+    inputRef.current?.clear();
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    submitMessage();
   };
 
   return (
-    <form onSubmit={submit} className="flex w-56 items-center gap-1 rounded-full border border-white/15 bg-black/55 p-1 pl-3 backdrop-blur-md sm:w-64">
-      <input
-        type="text"
+    <form onSubmit={submit} className="flex w-56 items-end gap-1 rounded-[20px] border border-white/15 bg-black/55 p-1 pl-2.5 backdrop-blur-md sm:w-64">
+      <EmojiInput
+        ref={inputRef}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={setText}
+        onSubmit={submitMessage}
+        coarsePointer={coarsePointer}
         placeholder="Chat in stream…"
-        dir="auto"
-        className="h-7 min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-white/55"
+        placeholderClassName="top-1 text-xs leading-5 text-white/55"
+        ariaLabel="Chat in stream"
+        className="min-h-7 max-h-16 py-1 text-xs leading-5 text-white"
       />
       <button
         type="submit"

@@ -13,8 +13,8 @@ import { createId } from "@/shared/id";
 import { avatarUrl, fileUrl } from "./config";
 import { ensureDbReady, prisma, reclaimDbSpace } from "./db";
 import { HttpError } from "./http";
-import { getHub } from "./realtime";
-import { buildRoomInfo } from "./rooms";
+import { getHub, publishToUser } from "./realtime";
+import { buildRoomInfo, toLastPreview } from "./rooms";
 import { deleteUploadFile } from "./storage-cleanup";
 
 const MESSAGE_INCLUDE = {
@@ -127,10 +127,16 @@ function encodeCursor(row: { createdAt: Date; id: string }) {
   return `${row.createdAt.toISOString()}${CURSOR_SEP}${row.id}`;
 }
 
-export async function listMessages(room: Room, { cursor, limit }: { cursor?: string; limit: number }): Promise<MessagePage> {
+export async function listMessages(
+  room: Room,
+  { cursor, limit, afterDate }: { cursor?: string; limit: number; afterDate?: Date | null },
+): Promise<MessagePage> {
   await ensureDbReady();
 
-  let where: Prisma.MessageWhereInput = { roomId: room };
+  const conditions: Prisma.MessageWhereInput[] = [{ roomId: room }];
+  if (afterDate) {
+    conditions.push({ createdAt: { gt: afterDate } });
+  }
   if (cursor) {
     const sep = cursor.lastIndexOf(CURSOR_SEP);
     const cursorIso = sep === -1 ? "" : cursor.slice(0, sep);
@@ -138,15 +144,15 @@ export async function listMessages(room: Room, { cursor, limit }: { cursor?: str
     const cursorDate = cursorIso && !Number.isNaN(Date.parse(cursorIso)) ? new Date(cursorIso) : null;
 
     if (cursorDate) {
-      where = {
-        roomId: room,
+      conditions.push({
         OR: [
           { createdAt: { lt: cursorDate } },
           { AND: [{ createdAt: cursorDate }, { id: { lt: cursorId } }] },
         ],
-      };
+      });
     }
   }
+  const where: Prisma.MessageWhereInput = conditions.length === 1 ? conditions[0] : { AND: conditions };
 
   const rows = await prisma.message.findMany({
     where,
@@ -240,10 +246,44 @@ export async function createMessage(
     include: MESSAGE_INCLUDE,
   });
 
-  await prisma.room.update({ where: { id: room }, data: { updatedAt: new Date() } }).catch(() => undefined);
+  await Promise.all([
+    prisma.room.update({ where: { id: room }, data: { updatedAt: new Date() } }).catch(() => undefined),
+    prisma.roomMember
+      .updateMany({ where: { roomId: room, userId: user.id }, data: { lastReadAt: created.createdAt, hidden: false } })
+      .catch(() => undefined),
+    // Unhide any DM member who previously deleted the chat "for me" so they receive the new message live!
+    prisma.roomMember
+      .updateMany({ where: { roomId: room, hidden: true }, data: { hidden: false } })
+      .catch(() => undefined),
+  ]);
 
   const message = toMessage(created, room);
   getHub(room).publish({ type: "message.created", message });
+
+  // Broadcast live inbox update to ALL members of this room across all open tabs (enables instant live PMs & notifications!)
+  void (async () => {
+    try {
+      const [roomRow, members] = await Promise.all([
+        prisma.room.findUnique({ where: { id: room } }),
+        prisma.roomMember.findMany({ where: { roomId: room }, select: { userId: true } }),
+      ]);
+      if (!roomRow) return;
+      await Promise.all(
+        members.map(async ({ userId }) => {
+          const info = await buildRoomInfo(roomRow, userId);
+          publishToUser(userId, {
+            type: "inbox.message.created",
+            roomId: room,
+            room: info,
+            message,
+          });
+        }),
+      );
+    } catch {
+      // Non-fatal inbox fan-out error
+    }
+  })();
+
   return { message, created: true };
 }
 
@@ -263,6 +303,30 @@ export async function editMessage(room: Room, messageId: string, user: User, new
 
   const message = toMessage(updated, room);
   getHub(room).publish({ type: "message.updated", message });
+
+  void (async () => {
+    try {
+      const [roomRow, members] = await Promise.all([
+        prisma.room.findUnique({ where: { id: room } }),
+        prisma.roomMember.findMany({ where: { roomId: room }, select: { userId: true } }),
+      ]);
+      if (!roomRow) return;
+      await Promise.all(
+        members.map(async ({ userId }) => {
+          const info = await buildRoomInfo(roomRow, userId);
+          publishToUser(userId, {
+            type: "inbox.message.updated",
+            roomId: room,
+            room: info,
+            message,
+          });
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  })();
+
   return message;
 }
 
@@ -299,6 +363,30 @@ export async function deleteMessage(room: Room, messageId: string, user: User, r
   await reclaimDbSpace(false);
 
   getHub(room).publish({ type: "message.deleted", id: existing.id });
+
+  void (async () => {
+    try {
+      const [members, latest] = await Promise.all([
+        prisma.roomMember.findMany({ where: { roomId: room }, select: { userId: true } }),
+        prisma.message.findFirst({
+          where: { roomId: room },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true, senderName: true, text: true, createdAt: true, attachmentKind: true, attachmentVoice: true },
+        }),
+      ]);
+      const lastMessage = toLastPreview(latest);
+      for (const { userId } of members) {
+        publishToUser(userId, {
+          type: "inbox.message.deleted",
+          roomId: room,
+          messageId: existing.id,
+          lastMessage,
+        });
+      }
+    } catch {
+      // ignore
+    }
+  })();
 }
 
 export async function toggleReaction(room: Room, messageId: string, user: User, emoji: string): Promise<Reaction[]> {

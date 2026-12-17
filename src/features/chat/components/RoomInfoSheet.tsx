@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Ban,
+  Bell,
+  BellOff,
   Bookmark,
   Camera,
   Check,
@@ -11,11 +13,14 @@ import {
   Crown,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   Globe,
   Hash,
   Image as ImageIcon,
   Link2,
+  Lock,
   LogOut,
   MessageSquare,
   Mic,
@@ -28,6 +33,7 @@ import {
   Search,
   Share2,
   Shield,
+  ShieldCheck,
   ShieldOff,
   Trash2,
   UserMinus,
@@ -35,7 +41,6 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { Dialog, DropdownMenu } from "radix-ui";
@@ -43,7 +48,6 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
-import { ConfirmDialog } from "@/components/ui/Dialog";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
 import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
@@ -52,10 +56,11 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatFullDateTime, formatRelative, formatTime } from "@/lib/format";
-import { SPRING_PANEL, SPRING_PILL, SPRING_SNAPPY, TRANSITION_COLLAPSE } from "@/lib/motion";
+import { SPRING_PANEL, SPRING_PILL, SPRING_SNAPPY, TRANSITION_COLLAPSE, TRANSITION_SIDEBAR } from "@/lib/motion";
 import { LIMITS, type BannedMember, type Member, type Message, type RoomInfo } from "@/shared/chat";
-import { formatBytes, formatDuration } from "@/shared/files";
-import { ApiError, chatApi, downloadUrl, roomsApi, usersApi } from "../api";
+import { fileExtension, formatBytes, formatDuration } from "@/shared/files";
+import { ApiError, chatApi, downloadUrl, roomsApi, thumbnailUrl, usersApi } from "../api";
+import { MuteMenu } from "./MuteMenu";
 import { useMessages } from "../hooks/useMessages";
 import { useAudio } from "../stores/audio";
 import { useLightbox } from "../stores/lightbox";
@@ -160,6 +165,8 @@ function MediaTab({ messages }: { messages: Message[] }) {
     <div className="grid grid-cols-3 gap-1.5 p-1">
       {images.map((message) => {
         const attachment = message.attachment!;
+        const ext = fileExtension(attachment.fileName);
+        const thumb = ext === "svg" || ext === "gif" ? attachment.url : thumbnailUrl(attachment.url, 240);
         return (
           <motion.button
             key={message.id}
@@ -178,12 +185,18 @@ function MediaTab({ messages }: { messages: Message[] }) {
             aria-label={`Open ${attachment.fileName}`}
             className="relative aspect-square overflow-hidden rounded-[12px] bg-raised"
           >
-            <Image
-              src={attachment.url}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={thumb}
               alt={attachment.fileName}
-              fill
-              sizes="100px"
-              className="object-cover transition-transform duration-200 hover:scale-105"
+              loading="lazy"
+              decoding="async"
+              onError={(e) => {
+                if (e.currentTarget.src !== new URL(attachment.url, window.location.href).href) {
+                  e.currentTarget.src = attachment.url;
+                }
+              }}
+              className="size-full object-cover transition-transform duration-200 hover:scale-105"
             />
           </motion.button>
         );
@@ -378,6 +391,7 @@ function MemberRow({
   now,
   onStartDm,
   onRoleChange,
+  onToggleAddPerm,
   onKick,
 }: {
   room: RoomInfo;
@@ -387,16 +401,22 @@ function MemberRow({
   now: number;
   onStartDm: (userId: string) => void;
   onRoleChange: (member: Member, role: "admin" | "member") => void;
+  onToggleAddPerm: (member: Member, nextAllow: boolean) => void;
   onKick: (member: Member, ban: boolean) => void;
 }) {
   const isGroup = room.kind === "group";
   const canManageRole = isGroup && myRole === "owner" && !isYou && member.role !== "owner";
+  const canToggleAddPerm =
+    isGroup &&
+    !isYou &&
+    member.role === "member" &&
+    (myRole === "owner" || myRole === "admin");
   const canKick =
     isGroup &&
     !isYou &&
     member.role !== "owner" &&
     (myRole === "owner" || (myRole === "admin" && member.role === "member"));
-  const showMenu = !isYou && (canManageRole || canKick || room.kind !== "dm");
+  const showMenu = !isYou && (canManageRole || canToggleAddPerm || canKick || room.kind !== "dm");
 
   return (
     <motion.li
@@ -442,6 +462,11 @@ function MemberRow({
                 <Shield className="size-2.5" aria-hidden="true" /> Admin
               </span>
             )}
+            {isGroup && member.role === "member" && member.canAddMembers && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-raised px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                <UserPlus className="size-2.5" aria-hidden="true" /> Can add
+              </span>
+            )}
           </span>
           <span
             className={cn("block truncate text-xs", member.online ? "text-accent-text" : "text-subtle")}
@@ -484,6 +509,15 @@ function MemberRow({
                       <Shield aria-hidden="true" /> Make admin
                     </>
                   )}
+                </DropdownMenu.Item>
+              )}
+              {canToggleAddPerm && (
+                <DropdownMenu.Item
+                  className={menuItemClass}
+                  onSelect={() => onToggleAddPerm(member, !member.canAddMembers)}
+                >
+                  <UserPlus aria-hidden="true" />
+                  {member.canAddMembers ? "Revoke add people" : "Allow adding people"}
                 </DropdownMenu.Item>
               )}
               {canKick && (
@@ -538,9 +572,14 @@ function MemberList({
 
   const startDm = async (targetUserId: string) => {
     try {
-      const { room: dm } = await roomsApi.dm({ userId: targetUserId });
-      await queryClient.invalidateQueries({ queryKey: ["rooms"] });
-      router.push(dm.href);
+      const cached = queryClient.getQueryData<{ rooms: RoomInfo[] }>(["rooms"])?.rooms;
+      const existingCached = cached?.find((r) => r.kind === "dm" && r.peer?.id === targetUserId);
+      if (existingCached) {
+        router.push(existingCached.href);
+        return;
+      }
+      const { room: existing } = await roomsApi.lookupDm({ userId: targetUserId });
+      router.push(existing ? existing.href : `/dm/${targetUserId}`);
     } catch (err) {
       sileo.error({ title: "Couldn't open chat", description: err instanceof ApiError ? err.message : undefined });
     }
@@ -555,6 +594,20 @@ function MemberList({
       });
     } catch (err) {
       sileo.error({ title: "Role change failed", description: err instanceof ApiError ? err.message : undefined });
+    }
+  };
+
+  const toggleAddPermission = async (member: Member, canAddMembers: boolean) => {
+    try {
+      const res = await chatApi.updateMemberPermissions(room.id, member.id, { canAddMembers });
+      setMembers(res.members);
+      sileo.success({
+        title: canAddMembers
+          ? `${member.name} can now add people`
+          : `Revoked add-people permission from ${member.name}`,
+      });
+    } catch (err) {
+      sileo.error({ title: "Permission update failed", description: err instanceof ApiError ? err.message : undefined });
     }
   };
 
@@ -599,6 +652,7 @@ function MemberList({
                   now={now}
                   onStartDm={(id) => void startDm(id)}
                   onRoleChange={(m, r) => void changeRole(m, r)}
+                  onToggleAddPerm={(m, allow) => void toggleAddPermission(m, allow)}
                   onKick={(m, b) => void kick(m, b)}
                 />
               ))}
@@ -639,12 +693,12 @@ const tabSlideVariants = {
 };
 
 function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }) {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const isSaved = room.kind === "saved";
   const isGroup = room.kind === "group";
   const isAdmin = isGroup && (room.myRole === "owner" || room.myRole === "admin");
   const isOwner = isGroup && room.myRole === "owner";
+  const canAddPeople = isGroup && (isAdmin || Boolean(room.canAddMembers));
 
   const [{ tab, direction }, setTabState] = useState<{ tab: InfoTab; direction: number }>({
     tab: isSaved ? "media" : "members",
@@ -652,11 +706,13 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
   });
   const [copied, setCopied] = useState<"code" | "link" | null>(null);
   const [activeTray, setActiveTray] = useState<"none" | "qr" | "edit" | "add">("none");
-  const [confirmAction, setConfirmAction] = useState<"leave" | "delete" | null>(null);
 
   // Edit group state
   const [editTitle, setEditTitle] = useState(room.title);
   const [editDesc, setEditDesc] = useState(room.description ?? "");
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editAllowMemberAdd, setEditAllowMemberAdd] = useState(Boolean(room.allowMemberAdd));
   const [savingGroup, setSavingGroup] = useState(false);
   const [avatarProgress, setAvatarProgress] = useState<number | null>(null);
   const groupFileRef = useRef<HTMLInputElement>(null);
@@ -691,7 +747,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
   const userSearch = useQuery({
     queryKey: ["users", "add-member", addQuery],
     queryFn: () => usersApi.search(addQuery),
-    enabled: activeTray === "add" && isAdmin,
+    enabled: activeTray === "add" && canAddPeople,
     staleTime: 10_000,
   });
 
@@ -705,6 +761,9 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
     if (target === "edit") {
       setEditTitle(room.title);
       setEditDesc(room.description ?? "");
+      setEditPassword("");
+      setShowEditPassword(false);
+      setEditAllowMemberAdd(Boolean(room.allowMemberAdd));
     }
     setActiveTray(target);
   };
@@ -742,15 +801,25 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
   const saveGroupSettings = async (event: FormEvent) => {
     event.preventDefault();
     if (savingGroup || !editTitle.trim()) return;
+    if (editPassword && editPassword.length < LIMITS.minRoomPasswordLength) {
+      sileo.error({
+        title: "Password too short",
+        description: `Room password must be at least ${LIMITS.minRoomPasswordLength} characters.`,
+      });
+      return;
+    }
     setSavingGroup(true);
     try {
       const { room: updated } = await roomsApi.update(room.id, {
         title: editTitle.trim(),
         description: editDesc.trim(),
+        allowMemberAdd: editAllowMemberAdd,
+        ...(editPassword ? { password: editPassword } : {}),
       });
       setRoomInfo(updated);
+      setEditPassword("");
       void queryClient.invalidateQueries({ queryKey: ["rooms"] });
-      sileo.success({ title: "Group updated" });
+      sileo.success({ title: editPassword ? "Group & password updated" : "Group updated" });
       setActiveTray("none");
     } catch (err) {
       sileo.error({ title: "Couldn't save group", description: err instanceof ApiError ? err.message : undefined });
@@ -810,34 +879,6 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
     }
   };
 
-  const confirmLeaveOrDelete = async () => {
-    const action = confirmAction;
-    setConfirmAction(null);
-    if (!action) return;
-    try {
-      if (action === "leave") {
-        await roomsApi.leave(room.id);
-        await queryClient.invalidateQueries({ queryKey: ["rooms"] });
-        sileo.success({ title: `Left "${room.title}"` });
-        onClose();
-        router.replace("/chat");
-      } else {
-        await roomsApi.remove(room.id);
-        await queryClient.invalidateQueries({ queryKey: ["rooms"] });
-        if (isSaved) {
-          void queryClient.invalidateQueries({ queryKey: ["messages", room.id] });
-          sileo.success({ title: "Saved Messages cleared and disk space freed" });
-        } else {
-          sileo.success({ title: `"${room.title}" deleted and storage freed` });
-          onClose();
-          router.replace("/chat");
-        }
-      }
-    } catch (err) {
-      sileo.error({ title: "Action failed", description: err instanceof ApiError ? err.message : undefined });
-    }
-  };
-
   const subtitle = isSaved
     ? "Personal cloud storage"
     : room.kind === "dm" && room.peer
@@ -887,36 +928,56 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
         )}
 
         <div className="min-w-0 flex-1 pl-0.5">
-          <h2 className="truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
-            {room.title}
+          <h2 className="flex items-center gap-1 truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
+            <span className="truncate">{room.title}</span>
+            {isGroup && room.hasPassword && (
+              <Lock className="size-3 shrink-0 text-subtle" aria-label="Password protected" />
+            )}
           </h2>
           <p className="truncate text-[11.5px] leading-tight text-subtle">{subtitle}</p>
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
+          {!isSaved && !room.isDraft && (
+            <MuteMenu
+              room={room}
+              trigger={
+                <IconButton
+                  label={room.muted ? "Unmute notifications" : "Mute notifications"}
+                  size="icon-sm"
+                  tooltipSide="bottom"
+                  className={cn(room.muted && "text-subtle hover:text-ink")}
+                >
+                  {room.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
+                </IconButton>
+              }
+            />
+          )}
+
+          {canAddPeople && (
+            <IconButton
+              label="Add member"
+              size="icon-sm"
+              tooltipSide="bottom"
+              aria-pressed={activeTray === "add"}
+              onClick={() => toggleTray("add")}
+              className={cn(activeTray === "add" && "bg-accent-subtle text-accent-text")}
+            >
+              <UserPlus aria-hidden="true" />
+            </IconButton>
+          )}
+
           {isAdmin && (
-            <>
-              <IconButton
-                label="Add member"
-                size="icon-sm"
-                tooltipSide="bottom"
-                aria-pressed={activeTray === "add"}
-                onClick={() => toggleTray("add")}
-                className={cn(activeTray === "add" && "bg-accent-subtle text-accent-text")}
-              >
-                <UserPlus aria-hidden="true" />
-              </IconButton>
-              <IconButton
-                label="Edit group"
-                size="icon-sm"
-                tooltipSide="bottom"
-                aria-pressed={activeTray === "edit"}
-                onClick={() => toggleTray("edit")}
-                className={cn(activeTray === "edit" && "bg-accent-subtle text-accent-text")}
-              >
-                <Pencil aria-hidden="true" />
-              </IconButton>
-            </>
+            <IconButton
+              label="Edit group"
+              size="icon-sm"
+              tooltipSide="bottom"
+              aria-pressed={activeTray === "edit"}
+              onClick={() => toggleTray("edit")}
+              className={cn(activeTray === "edit" && "bg-accent-subtle text-accent-text")}
+            >
+              <Pencil aria-hidden="true" />
+            </IconButton>
           )}
 
           {(isGroup || room.kind === "lounge") && (
@@ -981,163 +1042,207 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={TRANSITION_COLLAPSE}
-            className="shrink-0 overflow-hidden px-2.5"
+            className="shrink-0 overflow-hidden"
           >
-            <form onSubmit={saveGroupSettings} className="mb-2 space-y-2.5 rounded-[18px] bg-input-pill p-3">
-              <div className="flex items-center gap-3">
-                <input
-                  ref={groupFileRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
-                  hidden
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void uploadGroupPhoto(file);
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => groupFileRef.current?.click()}
-                  disabled={avatarProgress !== null}
-                  aria-label="Upload group photo"
-                  className="group relative flex size-14 shrink-0 items-center justify-center rounded-full"
-                >
-                  <Avatar name={room.title} src={room.avatarUrl} className="size-14 text-base" />
-                  <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
-                    <Camera className="size-4" aria-hidden="true" />
-                  </span>
-                  {avatarProgress !== null && (
-                    <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/55 text-[11px] font-semibold tabular-nums text-white">
-                      <AvatarProgressRing progress={avatarProgress} />
-                      {Math.round(avatarProgress * 100)}%
+            <div className="px-2.5 pb-2">
+              <form onSubmit={saveGroupSettings} className="space-y-2.5 rounded-[18px] bg-input-pill p-3">
+                <div className="flex items-center gap-3">
+                  <input
+                    ref={groupFileRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void uploadGroupPhoto(file);
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => groupFileRef.current?.click()}
+                    disabled={avatarProgress !== null}
+                    aria-label="Upload group photo"
+                    className="group relative flex size-14 shrink-0 items-center justify-center rounded-full"
+                  >
+                    <Avatar name={room.title} src={room.avatarUrl} className="size-14 text-base" />
+                    <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100">
+                      <Camera className="size-4" aria-hidden="true" />
                     </span>
-                  )}
-                </button>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      disabled={avatarProgress !== null}
-                      onClick={() => groupFileRef.current?.click()}
-                    >
-                      <Camera className="size-3" aria-hidden="true" /> Photo
-                    </Button>
-                    {room.avatarUrl && (
-                      <Button type="button" variant="ghost" size="sm" onClick={() => void removeGroupPhoto()}>
-                        Remove
-                      </Button>
+                    {avatarProgress !== null && (
+                      <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/55 text-[11px] font-semibold tabular-nums text-white">
+                        <AvatarProgressRing progress={avatarProgress} />
+                        {Math.round(avatarProgress * 100)}%
+                      </span>
                     )}
+                  </button>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={avatarProgress !== null}
+                        onClick={() => groupFileRef.current?.click()}
+                      >
+                        <Camera className="size-3" aria-hidden="true" /> Photo
+                      </Button>
+                      {room.avatarUrl && (
+                        <Button type="button" variant="ghost" size="sm" onClick={() => void removeGroupPhoto()}>
+                          Remove
+                        </Button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-subtle">JPG, PNG, WebP · up to 5 MB</p>
                   </div>
-                  <p className="text-[11px] text-subtle">JPG, PNG, WebP · up to 5 MB</p>
                 </div>
-              </div>
 
-              <input
-                type="text"
-                value={editTitle}
-                onChange={(e) => setEditTitle(e.target.value)}
-                maxLength={LIMITS.maxRoomTitleLength}
-                dir="auto"
-                required
-                placeholder="Group name"
-                className="h-9 w-full rounded-full bg-surface px-3.5 text-xs text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent"
-              />
-              <input
-                type="text"
-                value={editDesc}
-                onChange={(e) => setEditDesc(e.target.value)}
-                maxLength={LIMITS.maxRoomDescriptionLength}
-                dir="auto"
-                placeholder="Description (optional)"
-                className="h-9 w-full rounded-full bg-surface px-3.5 text-xs text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent"
-              />
+                <input
+                  type="text"
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  maxLength={LIMITS.maxRoomTitleLength}
+                  dir="auto"
+                  required
+                  placeholder="Group name"
+                  className="h-9 w-full rounded-full bg-surface px-3.5 text-xs text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent"
+                />
+                <input
+                  type="text"
+                  value={editDesc}
+                  onChange={(e) => setEditDesc(e.target.value)}
+                  maxLength={LIMITS.maxRoomDescriptionLength}
+                  dir="auto"
+                  placeholder="Description (optional)"
+                  className="h-9 w-full rounded-full bg-surface px-3.5 text-xs text-ink outline-none ring-1 ring-inset ring-line focus:ring-accent"
+                />
 
-              <div className="flex items-center justify-between gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => void resetInvite()}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition-colors hover:text-accent-text"
-                >
-                  <RefreshCw className="size-3" aria-hidden="true" /> Reset invite link
-                </button>
-                <div className="flex items-center gap-1.5">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setActiveTray("none")}>
-                    Cancel
-                  </Button>
-                  <Button type="submit" variant="primary" size="sm" disabled={savingGroup || !editTitle.trim()}>
-                    {savingGroup ? <Spinner className="size-3.5" /> : "Save"}
-                  </Button>
+                {/* Room password update */}
+                <div className="relative flex items-center">
+                  <Lock className="pointer-events-none absolute left-3 size-3.5 text-subtle" aria-hidden="true" />
+                  <input
+                    type={showEditPassword ? "text" : "password"}
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    maxLength={LIMITS.maxRoomPasswordLength}
+                    autoComplete="new-password"
+                    placeholder={
+                      room.hasPassword
+                        ? "New room password (leave blank to keep)"
+                        : "Set room password (min 4 chars)"
+                    }
+                    className="h-9 w-full rounded-full bg-surface pl-8 pr-9 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((p) => !p)}
+                    aria-label={showEditPassword ? "Hide password" : "Show password"}
+                    className="absolute right-1.5 flex size-6 items-center justify-center rounded-full text-subtle hover:text-ink"
+                  >
+                    {showEditPassword ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </button>
                 </div>
-              </div>
-            </form>
+
+                {/* Member add permission toggle */}
+                <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl bg-surface/75 px-3 py-2 ring-1 ring-inset ring-line">
+                  <span className="flex items-center gap-2 text-xs text-ink">
+                    <ShieldCheck className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
+                    <span>All members can add people</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={editAllowMemberAdd}
+                    onChange={(e) => setEditAllowMemberAdd(e.target.checked)}
+                    className="size-3.5 accent-[var(--accent)]"
+                  />
+                </label>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => void resetInvite()}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-muted transition-colors hover:text-accent-text"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" /> Reset invite link
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <Button type="button" variant="ghost" size="sm" onClick={() => setActiveTray("none")}>
+                      Cancel
+                    </Button>
+                    <Button type="submit" variant="primary" size="sm" disabled={savingGroup || !editTitle.trim()}>
+                      {savingGroup ? <Spinner className="size-3.5" /> : "Save"}
+                    </Button>
+                  </div>
+                </div>
+              </form>
+            </div>
           </motion.div>
         )}
 
-        {activeTray === "add" && isAdmin && (
+        {activeTray === "add" && canAddPeople && (
           <motion.div
             key="add-tray"
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={TRANSITION_COLLAPSE}
-            className="shrink-0 overflow-hidden px-2.5"
+            className="shrink-0 overflow-hidden"
           >
-            <div className="mb-2 space-y-2 rounded-[18px] bg-input-pill p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-muted">Add people to group</span>
-                <button
-                  type="button"
-                  onClick={() => setActiveTray("none")}
-                  aria-label="Close add members"
-                  className="text-subtle hover:text-ink"
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </button>
-              </div>
-              <div className="relative flex items-center">
-                <Search className="pointer-events-none absolute left-3 size-3.5 text-subtle" aria-hidden="true" />
-                <input
-                  type="search"
-                  value={addQuery}
-                  onChange={(e) => setAddQuery(e.target.value)}
-                  placeholder="Search @username or name…"
-                  className="h-9 w-full rounded-full bg-surface pl-8 pr-3 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent"
-                />
-              </div>
-              <ul className="max-h-36 space-y-0.5 overflow-y-auto">
-                {userSearch.isPending ? (
-                  <li className="flex justify-center py-4">
-                    <Spinner className="size-3.5 text-muted" />
-                  </li>
-                ) : addCandidates.length === 0 ? (
-                  <li className="py-3 text-center text-[11px] text-subtle">No matching users to add.</li>
-                ) : (
-                  addCandidates.map((u) => (
-                    <li key={u.id}>
-                      <button
-                        type="button"
-                        disabled={addingUserId !== null}
-                        onClick={() => void addMember(u.id, u.displayName)}
-                        className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-raised/85"
-                      >
-                        <Avatar name={u.displayName} src={u.avatarUrl} className="size-8 text-[10px]" />
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-xs font-semibold text-ink">{u.displayName}</span>
-                          <span className="block truncate text-[11px] text-subtle">@{u.username}</span>
-                        </span>
-                        {addingUserId === u.id ? (
-                          <Spinner className="size-3.5 text-accent-text" />
-                        ) : (
-                          <UserPlus className="size-3.5 text-accent-text" aria-hidden="true" />
-                        )}
-                      </button>
+            <div className="px-2.5 pb-2">
+              <div className="space-y-2 rounded-[18px] bg-input-pill p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-muted">Add people to group</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTray("none")}
+                    aria-label="Close add members"
+                    className="text-subtle hover:text-ink"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="relative flex items-center">
+                  <Search className="pointer-events-none absolute left-3 size-3.5 text-subtle" aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={addQuery}
+                    onChange={(e) => setAddQuery(e.target.value)}
+                    placeholder="Search @username or name…"
+                    className="h-9 w-full rounded-full bg-surface pl-8 pr-3 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent"
+                  />
+                </div>
+                <ul className="max-h-36 space-y-0.5 overflow-y-auto">
+                  {userSearch.isPending ? (
+                    <li className="flex justify-center py-4">
+                      <Spinner className="size-3.5 text-muted" />
                     </li>
-                  ))
-                )}
-              </ul>
+                  ) : addCandidates.length === 0 ? (
+                    <li className="py-3 text-center text-[11px] text-subtle">No matching users to add.</li>
+                  ) : (
+                    addCandidates.map((u) => (
+                      <li key={u.id}>
+                        <button
+                          type="button"
+                          disabled={addingUserId !== null}
+                          onClick={() => void addMember(u.id, u.displayName)}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-raised/85"
+                        >
+                          <Avatar name={u.displayName} src={u.avatarUrl} className="size-8 text-[10px]" />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-xs font-semibold text-ink">{u.displayName}</span>
+                            <span className="block truncate text-[11px] text-subtle">@{u.username}</span>
+                          </span>
+                          {addingUserId === u.id ? (
+                            <Spinner className="size-3.5 text-accent-text" />
+                          ) : (
+                            <UserPlus className="size-3.5 text-accent-text" aria-hidden="true" />
+                          )}
+                        </button>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </div>
             </div>
           </motion.div>
         )}
@@ -1149,29 +1254,35 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={TRANSITION_COLLAPSE}
-            className="shrink-0 overflow-hidden px-2.5"
+            className="shrink-0 overflow-hidden"
           >
-            <div className="mb-2 flex flex-col items-center gap-2.5 rounded-[18px] bg-input-pill p-3.5">
-              <div className="rounded-xl bg-white p-2.5 shadow-sm">
-                <QRCodeSVG value={inviteUrl(room)} size={142} level="M" marginSize={0} />
+            <div className="px-2.5 pb-2">
+              <div className="flex flex-col items-center gap-2.5 rounded-[18px] bg-input-pill p-3.5">
+                <div className="rounded-xl bg-white p-2.5 shadow-sm">
+                  <QRCodeSVG value={inviteUrl(room)} size={142} level="M" marginSize={0} />
+                </div>
+                {isGroup && room.inviteCode && (
+                  <button
+                    type="button"
+                    onClick={() => void copy("code")}
+                    className="flex w-full items-center justify-between gap-2 rounded-full bg-surface px-3.5 py-1.5 text-xs ring-1 ring-inset ring-line hover:ring-accent"
+                  >
+                    <span className="font-mono font-semibold tracking-wider text-ink" translate="no">
+                      {room.inviteCode}
+                    </span>
+                    {copied === "code" ? (
+                      <Check className="size-3.5 text-online" aria-hidden="true" />
+                    ) : (
+                      <Copy className="size-3.5 text-subtle" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+                <p className="text-center text-[11px] text-subtle">
+                  {room.hasPassword
+                    ? "Scan or share the code — room password required to enter"
+                    : "Scan or share the code to join"}
+                </p>
               </div>
-              {isGroup && room.inviteCode && (
-                <button
-                  type="button"
-                  onClick={() => void copy("code")}
-                  className="flex w-full items-center justify-between gap-2 rounded-full bg-surface px-3.5 py-1.5 text-xs ring-1 ring-inset ring-line hover:ring-accent"
-                >
-                  <span className="font-mono font-semibold tracking-wider text-ink" translate="no">
-                    {room.inviteCode}
-                  </span>
-                  {copied === "code" ? (
-                    <Check className="size-3.5 text-online" aria-hidden="true" />
-                  ) : (
-                    <Copy className="size-3.5 text-subtle" aria-hidden="true" />
-                  )}
-                </button>
-              )}
-              <p className="text-[11px] text-subtle">Scan or share the code to join</p>
             </div>
           </motion.div>
         )}
@@ -1244,7 +1355,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
           {isGroup && (
             <button
               type="button"
-              onClick={() => setConfirmAction("leave")}
+              onClick={() => useRoomUi.getState().askRoomAction({ room, mode: "leave" })}
               className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-raised/70 px-3 text-xs font-medium text-muted transition-colors hover:bg-raised hover:text-ink"
             >
               <LogOut className="size-3.5" aria-hidden="true" /> Leave group
@@ -1253,7 +1364,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
           {(isOwner || room.kind === "dm" || isSaved) && (
             <button
               type="button"
-              onClick={() => setConfirmAction("delete")}
+              onClick={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
               className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full bg-danger-subtle px-3 text-xs font-medium text-danger transition-colors hover:bg-danger/20"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
@@ -1262,28 +1373,6 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
           )}
         </div>
       )}
-
-      <ConfirmDialog
-        open={confirmAction !== null}
-        onOpenChange={(open) => !open && setConfirmAction(null)}
-        title={
-          confirmAction === "leave"
-            ? `Leave "${room.title}"?`
-            : isSaved
-              ? "Clear Saved Messages?"
-              : isGroup
-                ? `Delete "${room.title}" permanently?`
-                : `Delete chat with ${room.title}?`
-        }
-        description={
-          confirmAction === "leave"
-            ? "You'll be removed from the group. If you're the last member, the group and its files will be deleted."
-            : "All messages, media, and uploaded files in this chat will be permanently deleted from the database and disk to free storage."
-        }
-        confirmLabel={confirmAction === "leave" ? "Leave" : isSaved ? "Clear all" : "Delete permanently"}
-        destructive
-        onConfirm={() => void confirmLeaveOrDelete()}
-      />
     </div>
   );
 }
@@ -1298,16 +1387,25 @@ export function RoomInfoSheet({ room }: { room: RoomInfo }) {
       <AnimatePresence initial={false}>
         {open && (
           <motion.aside
-            initial={{ width: 0, opacity: 0, x: 24 }}
-            animate={{ width: 356, opacity: 1, x: 0 }}
-            exit={{ width: 0, opacity: 0, x: 24 }}
-            transition={SPRING_PANEL}
+            key="room-info-desktop"
+            initial={{ width: 0 }}
+            animate={{ width: 356 }}
+            exit={{ width: 0 }}
+            transition={TRANSITION_SIDEBAR}
             aria-label="Room info"
-            className="relative z-[1] hidden h-full shrink-0 overflow-hidden p-2.5 pl-0 xl:block"
+            className="relative z-[1] hidden h-full shrink-0 overflow-hidden p-0 xl:block"
           >
-            <div className="tg-island h-full w-[346px] overflow-hidden rounded-[22px]">
-              <RoomInfoBody room={room} onClose={() => setOpen(false)} />
-            </div>
+            <motion.div
+              initial={{ opacity: 0, x: 18 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 18 }}
+              transition={TRANSITION_SIDEBAR}
+              className="h-full w-[356px] p-2.5 pl-0"
+            >
+              <div className="tg-island h-full w-full overflow-hidden rounded-[22px]">
+                <RoomInfoBody room={room} onClose={() => setOpen(false)} />
+              </div>
+            </motion.div>
           </motion.aside>
         )}
       </AnimatePresence>

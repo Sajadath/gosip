@@ -50,11 +50,12 @@
   --day-pill-bg: light-dark(rgb(56 44 92 / 0.48), rgb(44 34 62 / 0.82));
   --day-pill-ink: #ffffff;
 
-  /* Wallpaper tones */
-  --wp-base: light-dark(#e9e5f5, #0b0a0f);
-  --wp-tint-a: light-dark(rgb(162 142 232 / 0.22), rgb(118 88 214 / 0.12));
-  --wp-tint-b: light-dark(rgb(186 154 236 / 0.18), rgb(88 64 166 / 0.10));
-  --wp-pattern-opacity: light-dark(0.11, 0.13);
+  /* Calm architectural wallpaper tones (zero distracting clutter) */
+  --wp-base: light-dark(#ece9f4, #0c0c11);
+  --wp-tint-a: light-dark(rgb(138 122 214 / 0.14), rgb(110 88 198 / 0.10));
+  --wp-tint-b: light-dark(rgb(112 146 218 / 0.11), rgb(56 82 148 / 0.08));
+  --wp-tint-c: light-dark(rgb(176 146 226 / 0.09), rgb(92 58 142 / 0.06));
+  --wp-pattern-opacity: light-dark(0.055, 0.045);
 
   /* Semantic states */
   --online: light-dark(#1a9b51, #4ad27c);
@@ -138,33 +139,43 @@
 
   @keyframes fade-in {
     from { opacity: 0; }
+    to { opacity: 1; }
   }
   @keyframes fade-out {
+    from { opacity: 1; }
     to { opacity: 0; }
   }
   @keyframes pop-in {
-    from { opacity: 0; transform: translateY(6px) scale(0.95); }
+    from { opacity: 0; transform: translateY(6px) scale(0.96); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
   }
   @keyframes pop-out {
-    to { opacity: 0; transform: translateY(3px) scale(0.96); }
+    from { opacity: 1; transform: translateY(0) scale(1); }
+    to { opacity: 0; transform: translateY(4px) scale(0.96); }
   }
   @keyframes sheet-in {
-    from { opacity: 0; transform: translateY(36px) scale(0.985); }
+    from { opacity: 0; transform: translateY(32px); }
+    to { opacity: 1; transform: translateY(0); }
   }
   @keyframes sheet-out {
-    to { opacity: 0; transform: translateY(28px) scale(0.985); }
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(28px); }
   }
   @keyframes panel-in {
-    from { opacity: 0; transform: translateX(32px) scale(0.985); }
+    from { opacity: 0; transform: translateX(28px); }
+    to { opacity: 1; transform: translateX(0); }
   }
   @keyframes panel-out {
-    to { opacity: 0; transform: translateX(28px) scale(0.985); }
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(24px); }
   }
   @keyframes drawer-in {
-    from { opacity: 0; transform: translateX(-36px) scale(0.985); }
+    from { opacity: 0; transform: translateX(-32px); }
+    to { opacity: 1; transform: translateX(0); }
   }
   @keyframes drawer-out {
-    to { opacity: 0; transform: translateX(-32px) scale(0.985); }
+    from { opacity: 1; transform: translateX(0); }
+    to { opacity: 0; transform: translateX(-28px); }
   }
   @keyframes typing {
     0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
@@ -263,13 +274,14 @@
   @apply backdrop-blur-xl backdrop-saturate-150;
 }
 
-/* Full-bleed Telegram patterned wallpaper (deep obsidian with violet-tinted vector line pattern) */
+/* Calm ambient silk wallpaper with ultra-subtle geometric topographic contours (no distracting doodles) */
 .tg-wallpaper {
   position: relative;
   background-color: var(--wp-base);
   background-image:
-    radial-gradient(ellipse 60% 50% at 18% 20%, var(--wp-tint-a), transparent 70%),
-    radial-gradient(ellipse 55% 55% at 82% 78%, var(--wp-tint-b), transparent 70%);
+    radial-gradient(ellipse 68% 54% at 14% 16%, var(--wp-tint-a), transparent 72%),
+    radial-gradient(ellipse 58% 58% at 86% 84%, var(--wp-tint-b), transparent 72%),
+    radial-gradient(ellipse 46% 42% at 62% 28%, var(--wp-tint-c), transparent 68%);
 }
 
 .tg-wallpaper::before {
@@ -280,8 +292,20 @@
   z-index: 0;
   opacity: var(--wp-pattern-opacity);
   background-repeat: repeat;
-  background-size: 220px 220px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220' fill='none' stroke='%238774e1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M26 22l18 7-7 3-3 8-8-18z'/%3E%3Crect x='84' y='16' width='22' height='16' rx='5'/%3E%3Cpath d='M90 32l-3 5 7-5'/%3E%3Ccircle cx='164' cy='28' r='10'/%3E%3Cpath d='M160 28h8M164 24v8'/%3E%3Cpath d='M196 14l4 8 9 1-6 6 2 9-9-4-8 4 1-9-6-6 9-1z'/%3E%3Crect x='22' y='84' width='12' height='20' rx='6'/%3E%3Cpath d='M17 98a11 11 0 0 0 22 0M28 109v5'/%3E%3Cpath d='M86 80c6-6 16-6 22 0s6 16 0 22l-11 11-11-11c-6-6-6-16 0-22z'/%3E%3Ccircle cx='162' cy='96' r='11'/%3E%3Cpath d='M158 93h.01M166 93h.01M157 100c2.5 3 7.5 3 10 0'/%3E%3Cpath d='M202 88v16a4 4 0 1 1-4-4h4v-12l12-3v13a4 4 0 1 1-4-4h4'/%3E%3Cpath d='M24 156h18v22H24z'/%3E%3Cpath d='M36 156v6h6M28 166h10M28 171h7'/%3E%3Cpath d='M92 152a12 12 0 1 0 15 15 10 10 0 0 1-15-15z'/%3E%3Cpath d='M150 166l6-12 5 8 4-5 7 9z'/%3E%3Crect x='146' y='150' width='28' height='22' rx='4'/%3E%3Ccircle cx='154' cy='157' r='2'/%3E%3Cpath d='M198 158l8-8a5 5 0 0 1 7 7l-10 10a3 3 0 0 1-4-4l9-9'/%3E%3Cpath d='M58 54l3 6 6 1-4 4 1 6-6-3-6 3 1-6-4-4 6-1z'/%3E%3Ccircle cx='130' cy='58' r='6'/%3E%3Cpath d='M126 130l12-5-5 12-2-5z'/%3E%3Cpath d='M58 130a8 8 0 0 1 14 0'/%3E%3Ccircle cx='65' cy='135' r='2'/%3E%3Cpath d='M124 196h18M124 202h12'/%3E%3Crect x='118' y='188' width='30' height='20' rx='6'/%3E%3C/svg%3E");
+  background-size: 280px 280px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='280' height='280' viewBox='0 0 280 280' fill='none' stroke='%238c7ce3' stroke-width='1'%3E%3Cpath d='M0 70 Q 70 32 140 70 T 280 70' opacity='0.55'/%3E%3Cpath d='M0 210 Q 70 172 140 210 T 280 210' opacity='0.45'/%3E%3Ccircle cx='70' cy='140' r='1.5' fill='%238c7ce3' stroke='none' opacity='0.7'/%3E%3Ccircle cx='210' cy='140' r='1.5' fill='%238c7ce3' stroke='none' opacity='0.7'/%3E%3Ccircle cx='140' cy='20' r='1.2' fill='%238c7ce3' stroke='none' opacity='0.55'/%3E%3Ccircle cx='140' cy='260' r='1.2' fill='%238c7ce3' stroke='none' opacity='0.55'/%3E%3C/svg%3E");
+}
+
+/* Inline Apple iOS emoji inside the contenteditable message composer */
+.composer-apple-emoji {
+  display: inline-block;
+  width: 21px;
+  height: 21px;
+  margin: 0 1px;
+  vertical-align: -0.22em;
+  object-fit: contain;
+  user-select: all;
+  -webkit-user-drag: none;
 }
 
 @utility tg-bubble-shadow {

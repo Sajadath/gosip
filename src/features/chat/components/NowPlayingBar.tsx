@@ -85,9 +85,9 @@ export function NowPlayingBar() {
       animate={{ height: "auto", opacity: 1 }}
       exit={{ height: 0, opacity: 0 }}
       transition={TRANSITION_COLLAPSE}
-      className="overflow-hidden border-t border-line"
+      className="overflow-hidden"
     >
-      <div className="flex items-center gap-2 px-3 py-1.5 sm:gap-2.5 sm:px-4">
+      <div className="flex items-center gap-2 border-t border-line px-3 py-1.5 sm:gap-2.5 sm:px-4">
         <motion.button
           type="button"
           onClick={() => toggle()}

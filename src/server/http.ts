@@ -6,6 +6,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
+    readonly data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -20,7 +22,14 @@ export function json<T>(body: T, init?: ResponseInit) {
 
 function toErrorResponse(error: unknown) {
   if (error instanceof HttpError) {
-    return json({ error: error.message }, { status: error.status });
+    return json(
+      {
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.data ?? {}),
+      },
+      { status: error.status },
+    );
   }
   if (error instanceof ZodError) {
     return json({ error: error.issues[0]?.message ?? "Invalid request", issues: error.issues }, { status: 400 });

@@ -9,6 +9,7 @@ import type {
   Reaction,
   Room,
   RoomInfo,
+  RoomJoinPreview,
   SessionInfo,
   StreamSignalPayload,
   UserPublic,
@@ -18,6 +19,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
+    readonly data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -34,7 +37,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     throw new ApiError(0, "You appear to be offline");
   }
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, body?.error ?? response.statusText);
+  if (!response.ok) {
+    throw new ApiError(
+      response.status,
+      body?.error ?? response.statusText,
+      typeof body?.code === "string" ? body.code : undefined,
+      body && typeof body === "object" ? (body as Record<string, unknown>) : undefined,
+    );
+  }
   return body as T;
 }
 
@@ -171,32 +181,88 @@ export const roomsApi = {
   list() {
     return request<{ rooms: RoomInfo[] }>("/api/rooms");
   },
-  create(payload: { title: string; description?: string; memberUsernames?: string[] }) {
+  create(payload: {
+    title: string;
+    description?: string;
+    password: string;
+    allowMemberAdd?: boolean;
+    memberUsernames?: string[];
+  }) {
     return request<{ room: RoomInfo }>("/api/rooms", jsonRequest("POST", payload));
   },
-  dm(payload: { username?: string; userId?: string }) {
-    return request<{ room: RoomInfo }>("/api/rooms/dm", jsonRequest("POST", payload));
+  lookupDm(payload: { username?: string; userId?: string }) {
+    const params = new URLSearchParams();
+    if (payload.userId) params.set("userId", payload.userId);
+    if (payload.username) params.set("username", payload.username);
+    return request<{ room: RoomInfo | null; target: UserPublic }>(`/api/rooms/dm?${params}`);
+  },
+  dm(payload: {
+    username?: string;
+    userId?: string;
+    initialMessage?: { id?: string; text: string };
+  }) {
+    return request<{ room: RoomInfo; message?: Message }>("/api/rooms/dm", jsonRequest("POST", payload));
+  },
+  uploadFirstDm(
+    targetUserId: string,
+    file: File,
+    fields: UploadFields,
+    onProgress: (info: UploadProgress) => void,
+  ) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) {
+      const formValue = toFormValue(value);
+      if (formValue !== null) form.append(key, formValue);
+    }
+    form.append("file", file, file.name);
+    return uploadMultipart<{ room: RoomInfo; message: Message }>(
+      `/api/rooms/dm/upload?targetUserId=${encodeURIComponent(targetUserId)}`,
+      form,
+      onProgress,
+    );
   },
   saved() {
     return request<{ room: RoomInfo }>("/api/rooms/saved");
   },
-  join(code: string) {
-    return request<{ room: RoomInfo }>("/api/rooms/join", jsonRequest("POST", { code }));
+  join(code: string, password?: string) {
+    return request<{ room: RoomInfo }>("/api/rooms/join", jsonRequest("POST", { code, password }));
   },
   get(room: Room) {
     return request<{ room: RoomInfo }>(base(room));
   },
   update(
     room: Room,
-    patch: { title?: string; description?: string; pinnedMessageId?: string | null; resetInviteCode?: boolean },
+    patch: {
+      title?: string;
+      description?: string;
+      pinnedMessageId?: string | null;
+      resetInviteCode?: boolean;
+      password?: string;
+      allowMemberAdd?: boolean;
+    },
   ) {
     return request<{ room: RoomInfo }>(base(room), jsonRequest("PATCH", patch));
   },
-  remove(room: Room) {
-    return request<{ ok: boolean }>(base(room), jsonRequest("DELETE"));
+  remove(room: Room, scope: "me" | "both" = "both") {
+    return request<{ ok: boolean; scope: "me" | "both"; purged: boolean }>(
+      base(room),
+      jsonRequest("DELETE", { scope }),
+    );
   },
-  leave(room: Room) {
-    return request<{ ok: boolean; deletedRoom: boolean }>(`${base(room)}/leave`, jsonRequest("POST"));
+  leave(room: Room, options: { deleteForEveryone?: boolean } = {}) {
+    return request<{ ok: boolean; deletedRoom: boolean }>(
+      `${base(room)}/leave`,
+      jsonRequest("POST", options),
+    );
+  },
+  markRead(room: Room) {
+    return fetch(`${base(room)}/read`, { ...jsonRequest("POST"), keepalive: true }).catch(() => undefined);
+  },
+  setMute(room: Room, muted: boolean, durationMinutes?: number | null) {
+    return request<{ muted: boolean; mutedUntil: string | null }>(
+      `${base(room)}/mute`,
+      jsonRequest("PATCH", { muted, durationMinutes: durationMinutes ?? null }),
+    );
   },
   uploadAvatar(room: Room, file: File, onProgress?: (info: UploadProgress) => void) {
     const form = new FormData();
@@ -207,6 +273,16 @@ export const roomsApi = {
     return request<{ room: RoomInfo }>(`${base(room)}/avatar`, jsonRequest("DELETE"));
   },
 };
+
+export function extractPasswordPreview(error: unknown): RoomJoinPreview | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code !== "PASSWORD_REQUIRED" && error.code !== "INVALID_ROOM_PASSWORD") return null;
+  const preview = error.data?.preview;
+  if (preview && typeof preview === "object" && "title" in preview) {
+    return preview as RoomJoinPreview;
+  }
+  return null;
+}
 
 export const chatApi = {
   list(room: Room, cursor: string | null, signal?: AbortSignal) {
@@ -257,6 +333,17 @@ export const chatApi = {
     );
   },
 
+  updateMemberPermissions(
+    room: Room,
+    userId: string,
+    patch: { role?: "admin" | "member"; canAddMembers?: boolean },
+  ) {
+    return request<{ members: Member[] }>(
+      `${base(room)}/members/${encodeURIComponent(userId)}`,
+      jsonRequest("PATCH", patch),
+    );
+  },
+
   kickMember(room: Room, userId: string, options: { ban?: boolean; reason?: string } = {}) {
     return request<{ members: Member[]; banned: BannedMember[] }>(
       `${base(room)}/members/${encodeURIComponent(userId)}`,
@@ -291,6 +378,11 @@ export const chatApi = {
 
 export function downloadUrl(url: string, fileName: string) {
   return `${url}?download=1&name=${encodeURIComponent(fileName)}`;
+}
+
+export function thumbnailUrl(url: string, width: 160 | 240 | 480 | 680 | 960 = 680) {
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}w=${width}`;
 }
 
 export const streamApi = {

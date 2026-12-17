@@ -4,7 +4,8 @@ import { notFound, redirect } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { buttonClass } from "@/components/ui/Button";
 import ChatRoom from "@/features/chat/components/ChatRoom";
-import { isRoomId, normalizeRoomCode, roomHref, type RoomInfo } from "@/shared/chat";
+import { RoomPasswordGate } from "@/features/rooms/RoomPasswordGate";
+import { isRoomId, normalizeRoomCode, roomHref, type RoomInfo, type RoomJoinPreview } from "@/shared/chat";
 import { getSession } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { requireRoomAccess } from "@/server/rooms";
@@ -35,18 +36,36 @@ export default async function RoomPage({ params }: Props) {
 
   let roomInfo: RoomInfo | null = null;
   let canonicalId: string | null = null;
+  let redirectDraftPeerId: string | null = null;
+  let passwordPreview: RoomJoinPreview | null = null;
   let accessError: { status: number; message: string } | null = null;
 
   try {
     const access = await requireRoomAccess(lookup, ctx.user.id, { allowInviteJoin: true });
-    roomInfo = access.info;
-    canonicalId = access.room.id;
+    if (access.room.kind === "dm" && access.member.hidden && access.info.peer) {
+      redirectDraftPeerId = access.info.peer.id;
+    } else {
+      roomInfo = access.info;
+      canonicalId = access.room.id;
+    }
   } catch (error) {
     if (error instanceof HttpError) {
-      accessError = { status: error.status, message: error.message };
+      if (error.code === "PASSWORD_REQUIRED" && error.data?.preview) {
+        passwordPreview = error.data.preview as RoomJoinPreview;
+      } else {
+        accessError = { status: error.status, message: error.message };
+      }
     } else {
       accessError = { status: 403, message: "You don't have access to this room." };
     }
+  }
+
+  if (redirectDraftPeerId) {
+    redirect(`/dm/${redirectDraftPeerId}`);
+  }
+
+  if (passwordPreview) {
+    return <RoomPasswordGate preview={passwordPreview} inviteCode={lookup} />;
   }
 
   if (accessError) {

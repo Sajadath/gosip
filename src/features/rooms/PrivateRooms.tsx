@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Lock, Plus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useState } from "react";
@@ -53,8 +53,9 @@ export function PrivateRooms() {
                   <Link href={room.href} className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2.5">
                     <Avatar name={room.title} src={room.avatarUrl} className="size-9 text-xs" />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-ink" dir="auto">
-                        {room.title}
+                      <span className="flex items-center gap-1 truncate text-sm font-medium text-ink" dir="auto">
+                        <span className="truncate">{room.title}</span>
+                        {room.hasPassword && <Lock className="size-3 shrink-0 text-subtle" aria-label="Password protected" />}
                       </span>
                       <span className="block truncate text-xs text-subtle">
                         {room.memberCount ?? 1} {(room.memberCount ?? 1) === 1 ? "member" : "members"}

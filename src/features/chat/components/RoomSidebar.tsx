@@ -3,10 +3,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Bell,
+  BellOff,
   Bookmark,
+  Clock,
   Download,
   Hash,
   Home,
+  Lock,
   LogOut,
   Menu,
   MessageSquarePlus,
@@ -17,15 +21,17 @@ import {
   Search,
   Settings,
   Sun,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Dialog, DropdownMenu } from "radix-ui";
+import { ContextMenu, Dialog, DropdownMenu } from "radix-ui";
 import { useState, type FormEvent } from "react";
 import { sileo } from "sileo";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import { Avatar } from "@/components/ui/Avatar";
 import { Spinner } from "@/components/ui/Spinner";
 import { Tip } from "@/components/ui/Tip";
@@ -35,13 +41,21 @@ import { useAuth } from "@/features/auth/store";
 import { useInstallPrompt } from "@/features/pwa/store";
 import { CreateRoomDialog } from "@/features/rooms/CreateRoomDialog";
 import { NewDmDialog } from "@/features/rooms/NewDmDialog";
+import { RoomPasswordDialog } from "@/features/rooms/RoomPasswordGate";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/cn";
 import { formatTime } from "@/lib/format";
 import { SPRING_PILL, SPRING_SNAPPY } from "@/lib/motion";
 import { useTheme, type ThemePreference } from "@/lib/theme";
-import { normalizeRoomCode, type LastMessagePreview, type RoomInfo, type UserPublic } from "@/shared/chat";
-import { ApiError, authApi, roomsApi, usersApi } from "../api";
+import {
+  normalizeRoomCode,
+  type LastMessagePreview,
+  type RoomInfo,
+  type RoomJoinPreview,
+  type UserPublic,
+} from "@/shared/chat";
+import { ApiError, authApi, extractPasswordPreview, roomsApi, usersApi } from "../api";
+import { patchRoomInCache } from "../cache";
 import { useRoomUi } from "../stores/room";
 
 type FolderTab = "all" | "direct" | "groups";
@@ -129,14 +143,220 @@ function RoomAvatar({ room, active }: { room: RoomInfo; active: boolean }) {
   );
 }
 
+function SidebarRoomItem({
+  room,
+  active,
+  onClose,
+}: {
+  room: RoomInfo;
+  active: boolean;
+  onClose?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const unread = active ? 0 : (room.unreadCount ?? 0);
+  const canMute = room.kind !== "saved" && !room.isDraft;
+  const hasContextMenu = !room.isDraft && (canMute || room.kind === "saved");
+
+  const applyMute = async (muted: boolean, durationMinutes?: number | null, label?: string) => {
+    const optimisticUntil = !muted
+      ? null
+      : durationMinutes
+        ? new Date(Date.now() + durationMinutes * 60_000).toISOString()
+        : "9999-12-31T00:00:00.000Z";
+    patchRoomInCache(queryClient, room.id, (r) => ({ ...r, muted, mutedUntil: optimisticUntil }));
+    if (useRoomUi.getState().roomInfo?.id === room.id) {
+      useRoomUi.getState().setRoomInfo({
+        ...useRoomUi.getState().roomInfo!,
+        muted,
+        mutedUntil: optimisticUntil,
+      });
+    }
+    try {
+      await roomsApi.setMute(room.id, muted, durationMinutes ?? null);
+      sileo.success({
+        title: muted ? `Muted "${room.title}"${label ? ` (${label})` : ""}` : `Unmuted "${room.title}"`,
+      });
+    } catch (err) {
+      void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      sileo.error({
+        title: "Couldn't update mute setting",
+        description: err instanceof ApiError ? err.message : undefined,
+      });
+    }
+  };
+
+  const row = (
+    <Link
+      href={room.href}
+      onClick={onClose}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-3 rounded-[14px] px-2.5 py-2 transition-[background-color,transform] duration-150 active:scale-[0.985]",
+        active ? "bg-accent text-accent-ink" : "text-ink hover:bg-raised",
+      )}
+    >
+      <RoomAvatar room={room} active={active} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center justify-between gap-2">
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate text-[14.5px] font-semibold" dir="auto">
+              {room.title}
+            </span>
+            {room.kind === "group" && room.hasPassword && (
+              <Lock
+                className={cn("size-3 shrink-0", active ? "text-white/75" : "text-subtle")}
+                aria-label="Password protected"
+              />
+            )}
+            {room.muted && (
+              <BellOff
+                className={cn("size-3 shrink-0", active ? "text-white/75" : "text-subtle")}
+                aria-label="Muted"
+              />
+            )}
+          </span>
+          {room.lastMessage?.createdAt && (
+            <span
+              className={cn(
+                "shrink-0 text-[11px] tabular-nums",
+                active ? "text-white/80" : unread > 0 && !room.muted ? "font-medium text-accent-text" : "text-subtle",
+              )}
+            >
+              {formatTime(room.lastMessage.createdAt)}
+            </span>
+          )}
+        </span>
+        <span className="mt-0.5 flex items-center justify-between gap-2">
+          <span
+            className={cn("min-w-0 flex-1 truncate text-[13px]", active ? "text-white/85" : "text-muted")}
+            dir="auto"
+          >
+            <EmojiText text={formatPreview(room)} emojiSize={15} />
+          </span>
+          {unread > 0 && (
+            <span
+              aria-label={`${unread} unread messages`}
+              className={cn(
+                "inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums leading-none",
+                room.muted ? "bg-raised text-muted ring-1 ring-inset ring-line" : "bg-accent text-accent-ink",
+              )}
+            >
+              {unread > 99 ? "99+" : unread}
+            </span>
+          )}
+        </span>
+      </span>
+    </Link>
+  );
+
+  if (!hasContextMenu) {
+    return (
+      <motion.li
+        layout="position"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96 }}
+        transition={SPRING_SNAPPY}
+      >
+        {row}
+      </motion.li>
+    );
+  }
+
+  return (
+    <motion.li
+      layout="position"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, scale: 0.96 }}
+      transition={SPRING_SNAPPY}
+    >
+      <ContextMenu.Root>
+        <ContextMenu.Trigger asChild>{row}</ContextMenu.Trigger>
+        <ContextMenu.Portal>
+          <ContextMenu.Content className={cn(menuContentClass, "w-52")} collisionPadding={12}>
+            <ContextMenu.Label className="truncate px-2.5 pb-1 pt-1 text-[11px] font-medium text-subtle">
+              {room.title}
+            </ContextMenu.Label>
+            {canMute &&
+              (room.muted ? (
+                <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(false)}>
+                  <Bell aria-hidden="true" /> Unmute notifications
+                </ContextMenu.Item>
+              ) : (
+                <>
+                  <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(true, 60, "1 hour")}>
+                    <Clock aria-hidden="true" /> Mute for 1 hour
+                  </ContextMenu.Item>
+                  <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(true, 8 * 60, "8 hours")}>
+                    <Clock aria-hidden="true" /> Mute for 8 hours
+                  </ContextMenu.Item>
+                  <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(true, 24 * 60, "1 day")}>
+                    <Clock aria-hidden="true" /> Mute for 1 day
+                  </ContextMenu.Item>
+                  <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(true, null, "forever")}>
+                    <BellOff aria-hidden="true" /> Mute forever
+                  </ContextMenu.Item>
+                </>
+              ))}
+
+            {room.kind === "dm" && (
+              <>
+                <ContextMenu.Separator className={menuSeparatorClass} />
+                <ContextMenu.Item
+                  className={cn(menuItemClass, menuDangerItemClass)}
+                  onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+                >
+                  <Trash2 aria-hidden="true" /> Delete chat
+                </ContextMenu.Item>
+              </>
+            )}
+
+            {room.kind === "group" && (
+              <>
+                <ContextMenu.Separator className={menuSeparatorClass} />
+                <ContextMenu.Item
+                  className={cn(menuItemClass, menuDangerItemClass)}
+                  onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "leave" })}
+                >
+                  <LogOut aria-hidden="true" /> Leave group
+                </ContextMenu.Item>
+                {room.myRole === "owner" && (
+                  <ContextMenu.Item
+                    className={cn(menuItemClass, menuDangerItemClass)}
+                    onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+                  >
+                    <Trash2 aria-hidden="true" /> Delete group
+                  </ContextMenu.Item>
+                )}
+              </>
+            )}
+
+            {room.kind === "saved" && (
+              <ContextMenu.Item
+                className={cn(menuItemClass, menuDangerItemClass)}
+                onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+              >
+                <Trash2 aria-hidden="true" /> Clear saved messages
+              </ContextMenu.Item>
+            )}
+          </ContextMenu.Content>
+        </ContextMenu.Portal>
+      </ContextMenu.Root>
+    </motion.li>
+  );
+}
+
 function SidebarMenu({
   onOpenSettings,
+  onOpenNotifications,
   onCreateGroup,
   onNewDm,
   onOpenSaved,
   onNavigate,
 }: {
   onOpenSettings: () => void;
+  onOpenNotifications: () => void;
   onCreateGroup: () => void;
   onNewDm: () => void;
   onOpenSaved: () => void;
@@ -185,13 +405,16 @@ function SidebarMenu({
             <Bookmark aria-hidden="true" /> Saved Messages
           </DropdownMenu.Item>
           <DropdownMenu.Item className={menuItemClass} onSelect={onCreateGroup}>
-            <Users aria-hidden="true" /> New group
+            <Users aria-hidden="true" /> New private room
           </DropdownMenu.Item>
           <DropdownMenu.Item className={menuItemClass} onSelect={onNewDm}>
             <MessageSquarePlus aria-hidden="true" /> New message
           </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItemClass} onSelect={onOpenNotifications}>
+            <Bell aria-hidden="true" /> Notifications &amp; alerts
+          </DropdownMenu.Item>
           <DropdownMenu.Item className={menuItemClass} onSelect={onOpenSettings}>
-            <Settings aria-hidden="true" /> Settings & profile
+            <Settings aria-hidden="true" /> Settings &amp; profile
           </DropdownMenu.Item>
 
           <DropdownMenu.Separator className={menuSeparatorClass} />
@@ -266,7 +489,9 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
   const [joining, setJoining] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [creatingDm, setCreatingDm] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"profile" | "notifications">("profile");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [passwordPrompt, setPasswordPrompt] = useState<{ code: string; preview: RoomJoinPreview } | null>(null);
 
   const roomsQuery = useQuery({
     queryKey: ["rooms"],
@@ -285,7 +510,8 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
     staleTime: 15_000,
   });
 
-  const allRooms = roomsQuery.data?.rooms ?? [currentRoom];
+  const fetchedRooms = roomsQuery.data?.rooms ?? (currentRoom.isDraft ? [] : [currentRoom]);
+  const allRooms = fetchedRooms;
   const directRooms = allRooms.filter((r) => r.kind === "dm" || r.kind === "saved");
   const groupRooms = allRooms.filter((r) => r.kind === "group" || r.kind === "lounge");
 
@@ -303,10 +529,13 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
 
   const searchPeople = (userSearchQuery.data?.users ?? []).filter((u) => u.id !== user?.id);
 
-  const tabs: { id: FolderTab; label: string; count: number }[] = [
-    { id: "all", label: "All", count: allRooms.length },
-    { id: "direct", label: "Direct", count: directRooms.length },
-    { id: "groups", label: "Groups", count: groupRooms.length },
+  const countUnread = (list: RoomInfo[]) =>
+    list.reduce((sum, r) => sum + (r.id === currentRoom.id || r.muted ? 0 : (r.unreadCount ?? 0)), 0);
+
+  const tabs: { id: FolderTab; label: string; count: number; unread: number }[] = [
+    { id: "all", label: "All", count: allRooms.length, unread: countUnread(allRooms) },
+    { id: "direct", label: "Direct", count: directRooms.length, unread: countUnread(directRooms) },
+    { id: "groups", label: "Groups", count: groupRooms.length, unread: countUnread(groupRooms) },
   ];
 
   const joinByCode = async (event?: FormEvent) => {
@@ -320,6 +549,12 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
       onClose?.();
       router.push(room.href);
     } catch (error) {
+      const preview = extractPasswordPreview(error);
+      if (preview) {
+        setPasswordPrompt({ code: parsedCode, preview });
+        setJoining(false);
+        return;
+      }
       sileo.error({
         title: error instanceof ApiError && error.status === 404 ? "Group not found" : "Couldn't join group",
         description: error instanceof ApiError ? error.message : "Double-check the invite code and try again.",
@@ -342,11 +577,17 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
 
   const openDmWith = async (target: UserPublic) => {
     try {
-      const { room } = await roomsApi.dm({ userId: target.id });
-      await queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      const existingCached = allRooms.find((r) => r.kind === "dm" && r.peer?.id === target.id);
+      if (existingCached) {
+        setQuery("");
+        onClose?.();
+        router.push(existingCached.href);
+        return;
+      }
+      const { room } = await roomsApi.lookupDm({ userId: target.id });
       setQuery("");
       onClose?.();
-      router.push(room.href);
+      router.push(room ? room.href : `/dm/${target.id}`);
     } catch (error) {
       sileo.error({ title: "Couldn't open chat", description: error instanceof ApiError ? error.message : undefined });
     }
@@ -357,7 +598,14 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
       {/* Top menu + inset dark pill search bar */}
       <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3">
         <SidebarMenu
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsTab("profile");
+            setSettingsOpen(true);
+          }}
+          onOpenNotifications={() => {
+            setSettingsTab("notifications");
+            setSettingsOpen(true);
+          }}
           onCreateGroup={() => setCreatingGroup(true)}
           onNewDm={() => setCreatingDm(true)}
           onOpenSaved={() => void openSaved()}
@@ -402,6 +650,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-3 pb-2.5 pt-0.5" role="tablist" aria-label="Chat folders">
         {tabs.map((tab) => {
           const selected = folder === tab.id;
+          const badgeValue = tab.unread > 0 ? tab.unread : tab.count;
           return (
             <button
               key={tab.id}
@@ -425,10 +674,14 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
               <span
                 className={cn(
                   "relative z-[1] inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums leading-none transition-colors duration-150",
-                  selected ? "bg-accent text-accent-ink" : "bg-raised text-muted",
+                  tab.unread > 0
+                    ? "bg-accent text-accent-ink"
+                    : selected
+                      ? "bg-accent text-accent-ink"
+                      : "bg-raised text-muted",
                 )}
               >
-                {tab.count}
+                {badgeValue > 99 ? "99+" : badgeValue}
               </span>
             </button>
           );
@@ -448,7 +701,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
               {joining ? <Spinner className="size-4" /> : <ArrowRight className="size-5" aria-hidden="true" />}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-accent-text">Join group via invite</span>
+              <span className="block truncate text-sm font-semibold text-accent-text">Join private room via invite</span>
               <span className="block truncate font-mono text-xs text-muted" translate="no">
                 {parsedCode}
               </span>
@@ -458,57 +711,14 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
 
         <ul className="space-y-0.5">
           <AnimatePresence initial={false}>
-            {visibleRooms.map((room) => {
-              const active = currentRoom.id === room.id;
-              return (
-                <motion.li
-                  key={room.id}
-                  layout
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={SPRING_SNAPPY}
-                >
-                  <Link
-                    href={room.href}
-                    onClick={onClose}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "flex items-center gap-3 rounded-[14px] px-2.5 py-2 transition-[background-color,transform] duration-150 active:scale-[0.985]",
-                      active ? "bg-accent text-accent-ink" : "text-ink hover:bg-raised",
-                    )}
-                  >
-                    <RoomAvatar room={room} active={active} />
-                    <span className="min-w-0 flex-1">
-                      <span className="flex items-baseline justify-between gap-2">
-                        <span className="truncate text-[14.5px] font-semibold" dir="auto">
-                          {room.title}
-                        </span>
-                        {room.lastMessage?.createdAt && (
-                          <span
-                            className={cn(
-                              "shrink-0 text-[11px] tabular-nums",
-                              active ? "text-white/80" : "text-subtle",
-                            )}
-                          >
-                            {formatTime(room.lastMessage.createdAt)}
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className={cn(
-                          "mt-0.5 block truncate text-[13px]",
-                          active ? "text-white/85" : "text-muted",
-                        )}
-                        dir="auto"
-                      >
-                        {formatPreview(room)}
-                      </span>
-                    </span>
-                  </Link>
-                </motion.li>
-              );
-            })}
+            {visibleRooms.map((room) => (
+              <SidebarRoomItem
+                key={room.id}
+                room={room}
+                active={currentRoom.id === room.id}
+                onClose={onClose}
+              />
+            ))}
           </AnimatePresence>
         </ul>
 
@@ -541,7 +751,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
         {visibleRooms.length === 0 && searchPeople.length === 0 && !parsedCode && (
           <p className="px-4 py-8 text-center text-xs leading-relaxed text-subtle">
             {normalizedQuery
-              ? "No chats or users found. Paste a 12-character invite code to join a group."
+              ? "No chats or users found. Paste a 12-character invite code to join a room."
               : "No chats here yet. Tap the pencil button below to start one."}
           </p>
         )}
@@ -550,11 +760,11 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
       {/* Circular Violet Pencil FAB -> Telegram New Chat Menu */}
       <div className="pointer-events-none absolute bottom-3.5 right-3.5">
         <DropdownMenu.Root>
-          <Tip label="New chat or group" side="left">
+          <Tip label="New chat or private room" side="left">
             <DropdownMenu.Trigger asChild>
               <motion.button
                 type="button"
-                aria-label="New chat or group"
+                aria-label="New chat or private room"
                 whileHover={{ scale: 1.06 }}
                 whileTap={{ scale: 0.92 }}
                 transition={SPRING_SNAPPY}
@@ -567,7 +777,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
           <DropdownMenu.Portal>
             <DropdownMenu.Content className={cn(menuContentClass, "w-52")} side="top" align="end" sideOffset={10}>
               <DropdownMenu.Item className={menuItemClass} onSelect={() => setCreatingGroup(true)}>
-                <Users aria-hidden="true" /> New group
+                <Users aria-hidden="true" /> New private room
               </DropdownMenu.Item>
               <DropdownMenu.Item className={menuItemClass} onSelect={() => setCreatingDm(true)}>
                 <MessageSquarePlus aria-hidden="true" /> New direct message
@@ -582,7 +792,17 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
 
       <CreateRoomDialog open={creatingGroup} onOpenChange={setCreatingGroup} />
       <NewDmDialog open={creatingDm} onOpenChange={setCreatingDm} />
-      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} initialTab={settingsTab} />
+      <RoomPasswordDialog
+        preview={passwordPrompt?.preview ?? null}
+        inviteCode={passwordPrompt?.code ?? null}
+        onClose={() => setPasswordPrompt(null)}
+        onJoined={(href) => {
+          setQuery("");
+          onClose?.();
+          router.push(href);
+        }}
+      />
     </div>
   );
 }

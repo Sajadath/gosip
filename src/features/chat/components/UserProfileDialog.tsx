@@ -11,6 +11,7 @@ import {
   Shield,
   ShieldOff,
   UserMinus,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -56,6 +57,12 @@ export function UserProfileDialog({ room }: { room: RoomInfo }) {
   const isGroup = room.kind === "group";
 
   const canManageRole = isGroup && myRole === "owner" && !isSelf && !!memberRecord && memberRecord.role !== "owner";
+  const canToggleAddPerm =
+    isGroup &&
+    !isSelf &&
+    !!memberRecord &&
+    memberRecord.role === "member" &&
+    (myRole === "owner" || myRole === "admin");
   const canKick =
     isGroup &&
     !isSelf &&
@@ -67,10 +74,23 @@ export function UserProfileDialog({ room }: { room: RoomInfo }) {
     if (!target || openingDm) return;
     setOpeningDm(true);
     try {
-      const { room: targetRoom } = isSelf ? await roomsApi.saved() : await roomsApi.dm({ userId: target.id });
-      await queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      if (isSelf) {
+        const { room: targetRoom } = await roomsApi.saved();
+        await queryClient.invalidateQueries({ queryKey: ["rooms"] });
+        openProfile(null);
+        router.push(targetRoom.href);
+        return;
+      }
+      const cached = queryClient.getQueryData<{ rooms: RoomInfo[] }>(["rooms"])?.rooms;
+      const existingCached = cached?.find((r) => r.kind === "dm" && r.peer?.id === target.id);
+      if (existingCached) {
+        openProfile(null);
+        router.push(existingCached.href);
+        return;
+      }
+      const { room: existing } = await roomsApi.lookupDm({ userId: target.id });
       openProfile(null);
-      router.push(targetRoom.href);
+      router.push(existing ? existing.href : `/dm/${target.id}`);
     } catch (err) {
       sileo.error({ title: "Couldn't open chat", description: err instanceof ApiError ? err.message : undefined });
     } finally {
@@ -99,6 +119,25 @@ export function UserProfileDialog({ room }: { room: RoomInfo }) {
       });
     } catch (err) {
       sileo.error({ title: "Role change failed", description: err instanceof ApiError ? err.message : undefined });
+    } finally {
+      setActing(false);
+    }
+  };
+
+  const toggleCanAdd = async () => {
+    if (!target || !memberRecord || acting) return;
+    setActing(true);
+    try {
+      const nextAllow = !memberRecord.canAddMembers;
+      const res = await chatApi.updateMemberPermissions(room.id, target.id, { canAddMembers: nextAllow });
+      setMembers(res.members);
+      sileo.success({
+        title: nextAllow
+          ? `${target.displayName} can now add people`
+          : `Revoked add-people permission from ${target.displayName}`,
+      });
+    } catch (err) {
+      sileo.error({ title: "Permission update failed", description: err instanceof ApiError ? err.message : undefined });
     } finally {
       setActing(false);
     }
@@ -251,7 +290,7 @@ export function UserProfileDialog({ room }: { room: RoomInfo }) {
               </div>
 
               {/* Group moderation controls when Owner/Admin */}
-              {(canManageRole || canKick) && (
+              {(canManageRole || canToggleAddPerm || canKick) && (
                 <div className="mt-3 flex w-full flex-wrap items-center justify-center gap-1.5 border-t border-line pt-3">
                   {canManageRole && (
                     <Button type="button" variant="secondary" size="sm" disabled={acting} onClick={() => void toggleAdmin()}>
@@ -264,6 +303,12 @@ export function UserProfileDialog({ room }: { room: RoomInfo }) {
                           <Shield className="size-3.5" aria-hidden="true" /> Make admin
                         </>
                       )}
+                    </Button>
+                  )}
+                  {canToggleAddPerm && (
+                    <Button type="button" variant="secondary" size="sm" disabled={acting} onClick={() => void toggleCanAdd()}>
+                      <UserPlus className="size-3.5" aria-hidden="true" />
+                      {memberRecord?.canAddMembers ? "Revoke add people" : "Allow add people"}
                     </Button>
                   )}
                   {canKick && (

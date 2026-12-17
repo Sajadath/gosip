@@ -1,8 +1,19 @@
 "use client";
 
-import { EmojiPicker } from "frimousse";
+import { EmojiPicker, type SkinTone } from "frimousse";
+import { useState } from "react";
+import { AppleEmoji } from "@/components/ui/AppleEmoji";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/cn";
+
+const SKIN_TONES: { tone: SkinTone; emoji: string; label: string }[] = [
+  { tone: "none", emoji: "✋", label: "Default skin tone" },
+  { tone: "light", emoji: "✋🏻", label: "Light skin tone" },
+  { tone: "medium-light", emoji: "✋🏼", label: "Medium-light skin tone" },
+  { tone: "medium", emoji: "✋🏽", label: "Medium skin tone" },
+  { tone: "medium-dark", emoji: "✋🏾", label: "Medium-dark skin tone" },
+  { tone: "dark", emoji: "✋🏿", label: "Dark skin tone" },
+];
 
 export function EmojiPanel({
   onSelect,
@@ -17,12 +28,17 @@ export function EmojiPanel({
   emptyHint?: string;
   className?: string;
 }) {
+  const [toneIndex, setToneIndex] = useState(0);
+  const currentTone = SKIN_TONES[toneIndex];
+
   return (
     <EmojiPicker.Root
       onEmojiSelect={({ emoji }) => onSelect(emoji)}
       columns={columns}
+      skinTone={currentTone.tone}
+      emojiVersion={16}
       emojibaseUrl="/emojibase"
-      className={cn("isolate flex h-[22rem] w-fit flex-col bg-elevated/95", className)}
+      className={cn("isolate flex h-[22rem] w-fit max-w-full flex-col bg-elevated/95", className)}
     >
       <div className="flex items-center gap-1.5 border-b border-line p-2">
         <EmojiPicker.Search
@@ -31,10 +47,15 @@ export function EmojiPanel({
           aria-label="Search emoji"
           className="h-9 min-w-0 flex-1 rounded-full bg-input-pill px-3.5 text-sm text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:bg-surface focus:ring-accent"
         />
-        <EmojiPicker.SkinToneSelector
-          aria-label="Change skin tone"
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-lg transition-colors hover:bg-raised"
-        />
+        <button
+          type="button"
+          onClick={() => setToneIndex((prev) => (prev + 1) % SKIN_TONES.length)}
+          title={currentTone.label}
+          aria-label={`Change skin tone (${currentTone.label})`}
+          className="flex size-9 shrink-0 items-center justify-center rounded-full bg-input-pill transition-transform duration-100 hover:bg-raised active:scale-90"
+        >
+          <AppleEmoji emoji={currentTone.emoji} size={22} decorative />
+        </button>
       </div>
       <EmojiPicker.Viewport className="relative flex-1 outline-none">
         <EmojiPicker.Loading className="absolute inset-0 flex items-center justify-center text-muted">
@@ -47,7 +68,7 @@ export function EmojiPanel({
           className="select-none pb-2"
           components={{
             CategoryHeader: ({ category, ...props }) => (
-              <div {...props} className="bg-elevated px-3 pb-1 pt-2.5 text-xs font-medium text-subtle">
+              <div {...props} className="bg-elevated/95 px-3 pb-1 pt-2.5 text-xs font-medium text-subtle backdrop-blur-sm">
                 {category.label}
               </div>
             ),
@@ -59,9 +80,9 @@ export function EmojiPanel({
             Emoji: ({ emoji, ...props }) => (
               <button
                 {...props}
-                className="flex size-9 items-center justify-center rounded-lg text-[21px] transition-transform duration-100 data-[active]:scale-110 data-[active]:bg-raised"
+                className="flex size-9 items-center justify-center rounded-xl transition-transform duration-100 data-[active]:scale-115 data-[active]:bg-raised"
               >
-                {emoji.emoji}
+                <AppleEmoji emoji={emoji.emoji} size={24} decorative />
               </button>
             ),
           }}
@@ -72,7 +93,7 @@ export function EmojiPanel({
           <div className="flex h-9 items-center gap-2 border-t border-line px-3 text-xs text-muted">
             {emoji ? (
               <>
-                <span className="text-base">{emoji.emoji}</span>
+                <AppleEmoji emoji={emoji.emoji} size={19} decorative />
                 <span className="truncate capitalize">{emoji.label}</span>
               </>
             ) : (

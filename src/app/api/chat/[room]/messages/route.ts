@@ -17,7 +17,11 @@ export const GET = handler(async (request: NextRequest, { params }: Context) => 
   const access = await requireRoomAccess(roomId, user.id);
 
   const { cursor, limit } = listQuerySchema.parse(Object.fromEntries(request.nextUrl.searchParams));
-  const page = await listMessages(access.room.id, { cursor, limit });
+  const page = await listMessages(access.room.id, {
+    cursor,
+    limit,
+    afterDate: access.member.clearedAt,
+  });
   return json<MessagePage>(page);
 });
 

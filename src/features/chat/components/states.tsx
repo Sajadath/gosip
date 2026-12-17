@@ -27,16 +27,20 @@ export function ListSkeleton() {
   );
 }
 
-export function EmptyState({ title }: { title: string }) {
+export function EmptyState({ title, isDraft }: { title: string; isDraft?: boolean }) {
   return (
     <div className="flex h-full flex-col items-center justify-center px-6 text-center">
       <div className="tg-glass max-w-xs rounded-[22px] px-6 py-7">
         <span className="mx-auto mb-3.5 flex size-12 items-center justify-center rounded-full bg-accent-subtle text-accent-text">
           <MessageCircleDashed className="size-6" aria-hidden="true" />
         </span>
-        <h2 className="text-base font-semibold tracking-tight text-ink">No messages in {title} yet</h2>
+        <h2 className="text-base font-semibold tracking-tight text-ink">
+          {isDraft ? `Say hi to ${title}` : `No messages in ${title} yet`}
+        </h2>
         <p className="mt-1.5 text-sm leading-relaxed text-muted">
-          Send a message, record a voice note, or drop any file up to 500&nbsp;MB to start chatting.
+          {isDraft
+            ? "This direct chat will only be created once you send your first message or file."
+            : "Send a message, record a voice note, or drop any file up to 500 MB to start chatting."}
         </p>
       </div>
     </div>

@@ -1,9 +1,72 @@
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
-import type { Message, MessagePage, Room } from "@/shared/chat";
+import type { Message, MessagePage, Room, RoomInfo } from "@/shared/chat";
 
 export type MessagesData = InfiniteData<MessagePage, string | null>;
+export type RoomsData = { rooms: RoomInfo[] };
 
+export const ROOMS_QUERY_KEY = ["rooms"] as const;
 export const messagesKey = (room: Room) => ["messages", room] as const;
+
+export function sortRooms(rooms: RoomInfo[]): RoomInfo[] {
+  return [...rooms].sort((a, b) => {
+    const aTime = a.lastMessage?.createdAt ?? a.updatedAt ?? a.createdAt ?? "";
+    const bTime = b.lastMessage?.createdAt ?? b.updatedAt ?? b.createdAt ?? "";
+    if (aTime !== bTime) return bTime.localeCompare(aTime);
+    if (a.kind === "saved") return -1;
+    if (b.kind === "saved") return 1;
+    if (a.kind === "lounge") return -1;
+    if (b.kind === "lounge") return 1;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export function upsertRoomInCache(client: QueryClient, room: RoomInfo) {
+  client.setQueryData<RoomsData>(ROOMS_QUERY_KEY, (data) => {
+    if (!data) return { rooms: [room] };
+    const exists = data.rooms.some((r) => r.id === room.id);
+    const next = exists ? data.rooms.map((r) => (r.id === room.id ? { ...r, ...room } : r)) : [room, ...data.rooms];
+    return { rooms: sortRooms(next) };
+  });
+}
+
+export function patchRoomInCache(client: QueryClient, roomId: Room, patch: (room: RoomInfo) => RoomInfo) {
+  client.setQueryData<RoomsData>(ROOMS_QUERY_KEY, (data) => {
+    if (!data) return data;
+    let changed = false;
+    const next = data.rooms.map((r) => {
+      if (r.id !== roomId) return r;
+      changed = true;
+      return patch(r);
+    });
+    if (!changed) return data;
+    return { rooms: sortRooms(next) };
+  });
+}
+
+export function patchUserPresenceInRoomsCache(
+  client: QueryClient,
+  userId: string,
+  online: boolean,
+  lastSeenAt: string,
+) {
+  client.setQueryData<RoomsData>(ROOMS_QUERY_KEY, (data) => {
+    if (!data) return data;
+    let changed = false;
+    const next = data.rooms.map((r) => {
+      if (r.kind !== "dm" || r.peer?.id !== userId) return r;
+      changed = true;
+      return { ...r, peer: { ...r.peer, online, lastSeenAt } };
+    });
+    return changed ? { rooms: next } : data;
+  });
+}
+
+export function removeRoomFromCache(client: QueryClient, roomId: Room) {
+  client.setQueryData<RoomsData>(ROOMS_QUERY_KEY, (data) => {
+    if (!data) return data;
+    return { rooms: data.rooms.filter((r) => r.id !== roomId) };
+  });
+}
 
 /** Inserts or replaces a message. New messages land at the end of the newest page. */
 export function upsertMessage(client: QueryClient, room: Room, message: Message) {
@@ -21,6 +84,19 @@ export function upsertMessage(client: QueryClient, room: Room, message: Message)
     if (found) return { ...data, pages };
     const [newest, ...older] = pages;
     return { ...data, pages: [{ ...newest, messages: [...newest.messages, message] }, ...older] };
+  });
+}
+
+/** Seeds a brand-new room's message cache (e.g. right after converting a draft DM into a real DM). */
+export function seedRoomMessages(client: QueryClient, room: Room, message: Message) {
+  const existing = client.getQueryData<MessagesData>(messagesKey(room));
+  if (existing) {
+    upsertMessage(client, room, message);
+    return;
+  }
+  client.setQueryData<MessagesData>(messagesKey(room), {
+    pages: [{ messages: [message], nextCursor: null }],
+    pageParams: [null],
   });
 }
 

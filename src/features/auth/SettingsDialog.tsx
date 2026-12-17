@@ -2,12 +2,14 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Bell,
   Camera,
   Laptop,
   LogOut,
   Shield,
   Trash2,
   User as UserIcon,
+  Volume2,
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -20,13 +22,15 @@ import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, authApi } from "@/features/chat/api";
+import { playNotificationChime } from "@/features/notifications/sound";
+import { useNotifications } from "@/features/notifications/store";
 import { cn } from "@/lib/cn";
 import { formatRelative } from "@/lib/format";
 import { SPRING_PANEL, SPRING_PILL } from "@/lib/motion";
 import { LIMITS } from "@/shared/chat";
 import { useAuth } from "./store";
 
-type SettingsTab = "profile" | "security" | "account";
+type SettingsTab = "profile" | "notifications" | "security" | "account";
 
 function ProgressRing({ progress }: { progress: number }) {
   const r = 34;
@@ -77,6 +81,36 @@ export function SettingsDialog({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
+
+  // Notification preferences
+  const soundEnabled = useNotifications((s) => s.soundEnabled);
+  const bannersEnabled = useNotifications((s) => s.bannersEnabled);
+  const desktopEnabled = useNotifications((s) => s.desktopEnabled);
+  const setSoundEnabled = useNotifications((s) => s.setSoundEnabled);
+  const setBannersEnabled = useNotifications((s) => s.setBannersEnabled);
+  const setDesktopEnabled = useNotifications((s) => s.setDesktopEnabled);
+  const [browserPerm, setBrowserPerm] = useState<NotificationPermission | "unsupported">(() =>
+    typeof window !== "undefined" && "Notification" in window ? Notification.permission : "unsupported",
+  );
+
+  const requestDesktopPermission = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    try {
+      const result = await Notification.requestPermission();
+      setBrowserPerm(result);
+      if (result === "granted") {
+        setDesktopEnabled(true);
+        sileo.success({ title: "Desktop notifications enabled" });
+      } else if (result === "denied") {
+        sileo.warning({
+          title: "Notifications blocked by browser",
+          description: "Allow notifications for this site in your browser settings.",
+        });
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   // Delete account
   const [deletePassword, setDeletePassword] = useState("");
@@ -213,6 +247,7 @@ export function SettingsDialog({
 
   const tabs: { id: SettingsTab; label: string; icon: typeof UserIcon }[] = [
     { id: "profile", label: "Profile", icon: UserIcon },
+    { id: "notifications", label: "Alerts", icon: Bell },
     { id: "security", label: "Security", icon: Shield },
     { id: "account", label: "Account", icon: LogOut },
   ];
@@ -236,7 +271,7 @@ export function SettingsDialog({
 
           {/* Segmented Pill Tabs */}
           <div className="shrink-0 px-4 pb-2">
-            <div className="grid grid-cols-3 gap-1 rounded-[16px] bg-raised/60 p-1" role="tablist">
+            <div className="grid grid-cols-4 gap-1 rounded-[16px] bg-raised/60 p-1" role="tablist">
               {tabs.map(({ id, label, icon: Icon }) => {
                 const selected = tab === id;
                 return (
@@ -385,6 +420,87 @@ export function SettingsDialog({
                     </Button>
                   </div>
                 </motion.form>
+              )}
+
+              {tab === "notifications" && (
+                <motion.div
+                  key="notifications"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={SPRING_PANEL}
+                  className="space-y-3"
+                >
+                  <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[18px] bg-input-pill p-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-ink">In-app popups</p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        Show live message banners when you receive a DM or group message while in another chat.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={bannersEnabled}
+                      onChange={(e) => setBannersEnabled(e.target.checked)}
+                      className="size-4.5 shrink-0 accent-[var(--accent)]"
+                    />
+                  </label>
+
+                  <div className="rounded-[18px] bg-input-pill p-4">
+                    <label className="flex cursor-pointer items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-ink">Notification sound</p>
+                        <p className="mt-0.5 text-xs text-muted">Play a soft chime for unmuted incoming messages.</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={soundEnabled}
+                        onChange={(e) => setSoundEnabled(e.target.checked)}
+                        className="size-4.5 shrink-0 accent-[var(--accent)]"
+                      />
+                    </label>
+                    <div className="mt-3">
+                      <Button type="button" variant="secondary" size="sm" onClick={() => playNotificationChime()}>
+                        <Volume2 className="size-3.5" aria-hidden="true" /> Test sound
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-[18px] bg-input-pill p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-ink">Desktop notifications</p>
+                        <p className="mt-0.5 text-xs text-muted">
+                          Notify you when Gosip is in a background tab. Muted chats and groups stay silent.
+                        </p>
+                      </div>
+                      {browserPerm === "granted" && (
+                        <input
+                          type="checkbox"
+                          checked={desktopEnabled}
+                          onChange={(e) => setDesktopEnabled(e.target.checked)}
+                          aria-label="Enable desktop notifications"
+                          className="mt-1 size-4.5 shrink-0 accent-[var(--accent)]"
+                        />
+                      )}
+                    </div>
+                    <div className="mt-3">
+                      {browserPerm === "unsupported" ? (
+                        <p className="text-xs text-subtle">Not supported by this browser.</p>
+                      ) : browserPerm === "granted" ? (
+                        <p className="text-xs font-medium text-online">Browser permission granted</p>
+                      ) : browserPerm === "denied" ? (
+                        <p className="text-xs text-danger">
+                          Blocked by browser settings. Enable site notifications in your address bar to turn on.
+                        </p>
+                      ) : (
+                        <Button type="button" variant="primary" size="sm" onClick={() => void requestDesktopPermission()}>
+                          <Bell className="size-3.5" aria-hidden="true" /> Enable browser notifications
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </motion.div>
               )}
 
               {tab === "security" && (

@@ -6,6 +6,8 @@ import { MotionConfig } from "motion/react";
 import { Tooltip } from "radix-ui";
 import { useState, type ReactNode } from "react";
 import { Toaster } from "sileo";
+import { GlobalRealtimeBridge } from "@/features/notifications/GlobalRealtimeBridge";
+import { NotificationViewport } from "@/features/notifications/NotificationViewport";
 import InstallPromptListener from "@/features/pwa/InstallPromptListener";
 import { useTheme } from "@/lib/theme";
 
@@ -36,6 +38,8 @@ export default function Providers({ children }: { children: ReactNode }) {
       <MotionConfig reducedMotion="user">
         <Tooltip.Provider delayDuration={350} skipDelayDuration={150}>
           {children}
+          <GlobalRealtimeBridge />
+          <NotificationViewport />
         </Tooltip.Provider>
       </MotionConfig>
       <ThemedToaster />

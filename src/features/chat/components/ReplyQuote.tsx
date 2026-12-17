@@ -1,8 +1,11 @@
 "use client";
 
-import Image from "next/image";
+import { useState } from "react";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import type { ReplyPreview } from "@/shared/chat";
+import { fileExtension } from "@/shared/files";
 import { cn } from "@/lib/cn";
+import { thumbnailUrl } from "../api";
 import { KIND_LABEL, KindIcon } from "./attachments/kind";
 
 export function ReplyQuote({
@@ -15,6 +18,15 @@ export function ReplyQuote({
   onJump: (id: string) => void;
 }) {
   const attachment = reply.attachment;
+  const [thumbFailed, setThumbFailed] = useState(false);
+  const ext = attachment ? fileExtension(attachment.fileName) : "";
+  const thumbSrc =
+    attachment?.kind === "image"
+      ? ext === "svg" || ext === "gif"
+        ? attachment.url
+        : thumbnailUrl(attachment.url, 160)
+      : null;
+
   return (
     <button
       type="button"
@@ -31,12 +43,14 @@ export function ReplyQuote({
         aria-hidden="true"
         className={cn("w-[2.5px] shrink-0 rounded-full", mine ? "bg-white/85" : "bg-accent")}
       />
-      {attachment?.kind === "image" ? (
-        <Image
-          src={attachment.url}
+      {thumbSrc && !thumbFailed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={thumbSrc}
           alt=""
-          width={32}
-          height={32}
+          loading="lazy"
+          decoding="async"
+          onError={() => setThumbFailed(true)}
           className="size-8 shrink-0 self-center rounded-md object-cover"
         />
       ) : attachment ? (
@@ -54,7 +68,13 @@ export function ReplyQuote({
           {reply.name}
         </span>
         <span className={cn("block truncate text-xs", mine ? "text-white/80" : "text-muted")} dir="auto">
-          {reply.text || (attachment ? attachment.fileName || KIND_LABEL[attachment.kind] : "Message")}
+          {reply.text ? (
+            <EmojiText text={reply.text} emojiSize={14} />
+          ) : attachment ? (
+            attachment.fileName || KIND_LABEL[attachment.kind]
+          ) : (
+            "Message"
+          )}
         </span>
       </span>
     </button>

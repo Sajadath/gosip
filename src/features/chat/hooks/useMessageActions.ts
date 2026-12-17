@@ -1,12 +1,23 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { sileo } from "sileo";
-import type { AuthUser, Message, ReplyPreview, Room } from "@/shared/chat";
+import type { AuthUser, Message, ReplyPreview, Room, RoomInfo } from "@/shared/chat";
 import { createId } from "@/shared/id";
 import { AUTH_QUERY_KEY } from "@/features/auth/store";
-import { chatApi } from "../api";
-import { messagesKey, patchMessage, removeMessage, upsertMessage, type MessagesData } from "../cache";
+import { chatApi, roomsApi } from "../api";
+import {
+  messagesKey,
+  patchMessage,
+  removeMessage,
+  seedRoomMessages,
+  upsertMessage,
+  upsertRoomInCache,
+  type MessagesData,
+} from "../cache";
+import { useRoomUi } from "../stores/room";
+import { isDraftRoomId } from "./useMessages";
 
 export function toReplyPreview(message: Message | undefined): ReplyPreview | undefined {
   if (!message) return undefined;
@@ -53,15 +64,45 @@ function optimistic(
 
 export function useSendMessage(room: Room) {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const isDraft = isDraftRoomId(room);
 
   return useMutation({
-    mutationFn: ({ id, text, replyTo }: SendVariables) =>
-      chatApi.send(room, { id, text, replyToId: replyTo?.id }),
+    mutationFn: async ({ id, text, replyTo }: SendVariables): Promise<{ message: Message; createdRoom?: RoomInfo }> => {
+      if (isDraft) {
+        const targetUserId = useRoomUi.getState().roomInfo?.draftPeerId ?? room.replace(/^draft_dm_/, "");
+        const res = await roomsApi.dm({ userId: targetUserId, initialMessage: { id, text } });
+        if (!res.message) throw new Error("Failed to send initial message");
+        return { message: res.message, createdRoom: res.room };
+      }
+      const res = await chatApi.send(room, { id, text, replyToId: replyTo?.id });
+      return { message: res.message };
+    },
     onMutate: (variables) => {
       const user = queryClient.getQueryData<{ user: AuthUser | null }>(AUTH_QUERY_KEY)?.user;
-      upsertMessage(queryClient, room, optimistic(variables, user, "sending"));
+      const opt = optimistic(variables, user, "sending");
+      if (isDraft) {
+        seedRoomMessages(queryClient, room, opt);
+      } else {
+        upsertMessage(queryClient, room, opt);
+      }
     },
-    onSuccess: ({ message }) => {
+    onSuccess: ({ message, createdRoom }) => {
+      if (createdRoom) {
+        seedRoomMessages(queryClient, createdRoom.id, message);
+        upsertRoomInCache(queryClient, {
+          ...createdRoom,
+          lastMessage: {
+            id: message.id,
+            text: message.text,
+            senderName: message.sender.name,
+            createdAt: message.createdAt,
+          },
+          unreadCount: 0,
+        });
+        router.replace(createdRoom.href);
+        return;
+      }
       upsertMessage(queryClient, room, message);
       void queryClient.invalidateQueries({ queryKey: ["rooms"] });
     },

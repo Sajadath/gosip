@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, Check, Search, Users, X } from "lucide-react";
+import { Camera, Check, Eye, EyeOff, Lock, Search, ShieldCheck, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
@@ -24,6 +24,9 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [allowMemberAdd, setAllowMemberAdd] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [memberQuery, setMemberQuery] = useState("");
@@ -40,6 +43,9 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
   const reset = () => {
     setTitle("");
     setDescription("");
+    setPassword("");
+    setShowPassword(false);
+    setAllowMemberAdd(false);
     setMemberQuery("");
     setSelectedUsers([]);
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
@@ -53,14 +59,18 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
     );
   };
 
+  const passwordValid = password.length >= LIMITS.minRoomPasswordLength;
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending || !title.trim()) return;
+    if (pending || !title.trim() || !passwordValid) return;
     setPending(true);
     try {
       const { room } = await roomsApi.create({
         title: title.trim(),
         description: description.trim(),
+        password,
+        allowMemberAdd,
         memberUsernames: selectedUsers.map((u) => u.username),
       });
 
@@ -71,14 +81,14 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
 
       await queryClient.invalidateQueries({ queryKey: ["rooms"] });
       sileo.success({
-        title: `Created "${room.title}"`,
+        title: `Created private room "${room.title}"`,
         description: room.inviteCode ? `Invite code: ${room.inviteCode}` : undefined,
       });
       onOpenChange(false);
       reset();
       router.push(room.href);
     } catch (err) {
-      sileo.error({ title: "Couldn't create group", description: err instanceof ApiError ? err.message : undefined });
+      sileo.error({ title: "Couldn't create room", description: err instanceof ApiError ? err.message : undefined });
     } finally {
       setPending(false);
     }
@@ -95,13 +105,13 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
       }}
       title={
         <span className="flex items-center gap-2">
-          <Users className="size-4 text-accent-text" aria-hidden="true" /> New group
+          <Users className="size-4 text-accent-text" aria-hidden="true" /> New private room
         </span>
       }
-      description="Create a group with photo, invite link, and member controls."
-      className="max-w-[440px]"
+      description="Protected by a room password and member add permissions."
+      className="max-w-[450px]"
     >
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-3.5">
         <div className="flex items-center gap-3.5">
           <input
             ref={fileRef}
@@ -120,7 +130,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
           <button
             type="button"
             onClick={() => fileRef.current?.click()}
-            aria-label="Choose group photo"
+            aria-label="Choose room photo"
             className="group relative flex size-15 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-subtle text-accent-text ring-1 ring-inset ring-line transition-colors hover:bg-accent/25"
           >
             {avatarPreview ? (
@@ -144,7 +154,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
               dir="auto"
               autoComplete="off"
               required
-              placeholder="Group name"
+              placeholder="Private room name"
               className="h-10 w-full rounded-full bg-input-pill px-4 text-sm text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-2 focus:ring-accent"
             />
             <input
@@ -160,7 +170,58 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
           </div>
         </div>
 
-        {/* Add members picker */}
+        {/* Mandatory Room Password */}
+        <div className="space-y-1.5 rounded-[18px] bg-input-pill/75 p-3 ring-1 ring-inset ring-line">
+          <label htmlFor="room-password" className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+            <Lock className="size-3.5 text-accent-text" aria-hidden="true" />
+            Room password <span className="text-danger">*</span>
+          </label>
+          <div className="relative flex items-center">
+            <input
+              id="room-password"
+              name="roomPassword"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              minLength={LIMITS.minRoomPasswordLength}
+              maxLength={LIMITS.maxRoomPasswordLength}
+              autoComplete="new-password"
+              required
+              placeholder={`At least ${LIMITS.minRoomPasswordLength} characters…`}
+              className="h-9 w-full rounded-full bg-surface pl-3.5 pr-10 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-2 focus:ring-accent"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide room password" : "Show room password"}
+              className="absolute right-1.5 flex size-7 items-center justify-center rounded-full text-subtle transition-colors hover:bg-raised hover:text-ink"
+            >
+              {showPassword ? <EyeOff className="size-3.5" aria-hidden="true" /> : <Eye className="size-3.5" aria-hidden="true" />}
+            </button>
+          </div>
+          <p className="text-[11px] text-subtle">Anyone joining via invite code or link must enter this password.</p>
+        </div>
+
+        {/* Add-people permission toggle */}
+        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[16px] bg-input-pill/75 px-3.5 py-2.5 ring-1 ring-inset ring-line transition-colors hover:bg-raised/60">
+          <span className="flex min-w-0 items-center gap-2.5">
+            <ShieldCheck className="size-4 shrink-0 text-accent-text" aria-hidden="true" />
+            <span className="min-w-0">
+              <span className="block text-xs font-semibold text-ink">Allow all members to add people</span>
+              <span className="block text-[11px] text-subtle">
+                {allowMemberAdd ? "Any member can add others" : "Only admins & permitted members can add"}
+              </span>
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={allowMemberAdd}
+            onChange={(e) => setAllowMemberAdd(e.target.checked)}
+            className="size-4 shrink-0 accent-[var(--accent)]"
+          />
+        </label>
+
+        {/* Initial members picker */}
         <div className="space-y-2">
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-3.5 size-3.5 text-subtle" aria-hidden="true" />
@@ -168,7 +229,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
               type="search"
               value={memberQuery}
               onChange={(e) => setMemberQuery(e.target.value)}
-              placeholder="Add members by @username or name…"
+              placeholder="Add members now by @username or name…"
               className="h-9 w-full rounded-full bg-input-pill pl-9 pr-4 text-xs text-ink outline-none ring-1 ring-inset ring-line placeholder:text-subtle focus:ring-accent"
             />
           </div>
@@ -191,7 +252,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
           )}
 
           {candidates.length > 0 && (
-            <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-[16px] bg-input-pill p-1.5">
+            <ul className="max-h-32 space-y-0.5 overflow-y-auto rounded-[16px] bg-input-pill p-1.5">
               {candidates.map((u) => {
                 const picked = selectedUsers.some((s) => s.id === u.id);
                 return (
@@ -231,8 +292,8 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" variant="primary" disabled={pending || !title.trim()}>
-            {pending ? <Spinner className="size-4" /> : "Create group"}
+          <Button type="submit" variant="primary" disabled={pending || !title.trim() || !passwordValid}>
+            {pending ? <Spinner className="size-4" /> : "Create private room"}
           </Button>
         </div>
       </form>

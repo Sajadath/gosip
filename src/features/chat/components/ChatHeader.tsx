@@ -1,23 +1,44 @@
 "use client";
 
-import { Bookmark, Eye, Hash, Menu, MonitorPlay, MonitorUp, MoreVertical, Pin, Square, X } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  Bookmark,
+  Eye,
+  Hash,
+  Info,
+  Lock,
+  LogOut,
+  Menu,
+  MonitorPlay,
+  MonitorUp,
+  MoreVertical,
+  Pin,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { DropdownMenu } from "radix-ui";
 import type { Ref } from "react";
 import { sileo } from "sileo";
 import { useShallow } from "zustand/react/shallow";
+import { EmojiText } from "@/components/ui/AppleEmoji";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { Tip } from "@/components/ui/Tip";
+import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
 import { useAuth } from "@/features/auth/store";
+import { streamEngine } from "@/features/stream/engine";
+import { useStreamStore } from "@/features/stream/store";
 import { cn } from "@/lib/cn";
 import { SPRING_BOUNCY, TRANSITION_COLLAPSE } from "@/lib/motion";
 import type { RoomInfo } from "@/shared/chat";
 import { roomsApi } from "../api";
-import { streamEngine } from "@/features/stream/engine";
-import { useStreamStore } from "@/features/stream/store";
 import { useAudio } from "../stores/audio";
 import { useRoomUi } from "../stores/room";
+import { MuteMenu } from "./MuteMenu";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { RoomStatus } from "./RoomStatus";
 
@@ -87,9 +108,9 @@ function PinnedBar({ room, onJump }: { room: RoomInfo; onJump: (id: string) => v
           animate={{ height: "auto", opacity: 1 }}
           exit={{ height: 0, opacity: 0 }}
           transition={TRANSITION_COLLAPSE}
-          className="overflow-hidden border-t border-line"
+          className="overflow-hidden"
         >
-          <div className="flex items-center gap-2 px-3 py-1.5">
+          <div className="flex items-center gap-2 border-t border-line px-3 py-1.5">
             <button
               type="button"
               onClick={() => onJump(pinned.id)}
@@ -102,7 +123,15 @@ function PinnedBar({ room, onJump }: { room: RoomInfo; onJump: (id: string) => v
                   Pinned · {pinned.senderName}
                 </span>
                 <span className="block truncate text-xs text-muted" dir="auto">
-                  {pinned.text || (pinned.voice ? "Voice message" : pinned.attachmentKind ? `Shared ${pinned.attachmentKind}` : "Message")}
+                  {pinned.text ? (
+                    <EmojiText text={pinned.text} emojiSize={14} />
+                  ) : pinned.voice ? (
+                    "Voice message"
+                  ) : pinned.attachmentKind ? (
+                    `Shared ${pinned.attachmentKind}`
+                  ) : (
+                    "Message"
+                  )}
                 </span>
               </span>
             </button>
@@ -125,74 +154,74 @@ function LiveStreamBanner({ room }: { room: RoomInfo }) {
   const setLayout = useStreamStore((state) => state.setLayout);
 
   const primary = streams[0];
-  if (!primary) return null;
-
-  const isHosting = mode === "hosting" && activeStreamId === primary.id;
-  const isWatching = mode === "watching" && activeStreamId === primary.id;
+  const isHosting = !!primary && mode === "hosting" && activeStreamId === primary.id;
+  const isWatching = !!primary && mode === "watching" && activeStreamId === primary.id;
 
   return (
     <AnimatePresence initial={false}>
-      <motion.div
-        key="live-banner"
-        initial={{ height: 0, opacity: 0 }}
-        animate={{ height: "auto", opacity: 1 }}
-        exit={{ height: 0, opacity: 0 }}
-        transition={TRANSITION_COLLAPSE}
-        className="overflow-hidden border-t border-line bg-rose-500/10"
-      >
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
-              <span className="size-1.5 animate-pulse rounded-full bg-white" />
-              LIVE
-            </span>
-            <p className="truncate text-xs font-medium text-ink" dir="auto">
-              <span className="font-semibold">{primary.hostName}</span>
-              <span className="text-muted"> · {primary.title}</span>
-            </p>
-            <span className="hidden shrink-0 items-center gap-1 text-[11px] tabular-nums text-subtle sm:inline-flex">
-              <Eye className="size-3" aria-hidden="true" /> {primary.viewers.length}
-            </span>
-          </div>
+      {primary && (
+        <motion.div
+          key="live-banner"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0 }}
+          transition={TRANSITION_COLLAPSE}
+          className="overflow-hidden"
+        >
+          <div className="flex items-center justify-between gap-2 border-t border-line bg-rose-500/10 px-3 py-1.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white">
+                <span className="size-1.5 animate-pulse rounded-full bg-white" />
+                LIVE
+              </span>
+              <p className="truncate text-xs font-medium text-ink" dir="auto">
+                <span className="font-semibold">{primary.hostName}</span>
+                <span className="text-muted"> · {primary.title}</span>
+              </p>
+              <span className="hidden shrink-0 items-center gap-1 text-[11px] tabular-nums text-subtle sm:inline-flex">
+                <Eye className="size-3" aria-hidden="true" /> {primary.viewers.length}
+              </span>
+            </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {isHosting ? (
-              <>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isHosting ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLayout("theater")}
+                    className="inline-flex h-7 items-center gap-1 rounded-full bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-raised"
+                  >
+                    <MonitorPlay className="size-3" aria-hidden="true" /> Open
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void streamEngine.stopHosting(room.id)}
+                    className="inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                  >
+                    <Square className="size-2.5 fill-current" aria-hidden="true" /> End
+                  </button>
+                </>
+              ) : isWatching ? (
                 <button
                   type="button"
                   onClick={() => setLayout("theater")}
-                  className="inline-flex h-7 items-center gap-1 rounded-full bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-raised"
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
                 >
-                  <MonitorPlay className="size-3" aria-hidden="true" /> Open
+                  <MonitorPlay className="size-3" aria-hidden="true" /> Watching
                 </button>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => void streamEngine.stopHosting(room.id)}
-                  className="inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[11px] font-semibold text-white hover:bg-rose-500"
+                  onClick={() => void streamEngine.joinStream(room.id, primary)}
+                  className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
                 >
-                  <Square className="size-2.5 fill-current" aria-hidden="true" /> End
+                  <MonitorPlay className="size-3" aria-hidden="true" /> Join
                 </button>
-              </>
-            ) : isWatching ? (
-              <button
-                type="button"
-                onClick={() => setLayout("theater")}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
-              >
-                <MonitorPlay className="size-3" aria-hidden="true" /> Watching
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void streamEngine.joinStream(room.id, primary)}
-                className="inline-flex h-7 items-center gap-1 rounded-full bg-accent px-3 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover"
-              >
-                <MonitorPlay className="size-3" aria-hidden="true" /> Join
-              </button>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      </motion.div>
+        </motion.div>
+      )}
     </AnimatePresence>
   );
 }
@@ -212,7 +241,8 @@ export function ChatHeader({
   const streamMode = useStreamStore((state) => state.mode);
   const setGoLiveOpen = useStreamStore((state) => state.setGoLiveOpen);
   const setStreamLayout = useStreamStore((state) => state.setLayout);
-  const canStream = room.kind !== "saved";
+  const canStream = room.kind !== "saved" && !room.isDraft;
+  const canMute = room.kind !== "saved" && !room.isDraft;
 
   return (
     <header
@@ -220,7 +250,7 @@ export function ChatHeader({
       className="pointer-events-none absolute inset-x-0 top-0 z-30 px-2.5 pt-[max(env(safe-area-inset-top),10px)] sm:px-4"
     >
       <div className="tg-glass pointer-events-auto mx-auto max-w-[740px] overflow-hidden rounded-[26px]">
-        <div className="flex h-[52px] items-center gap-1.5 px-2 sm:gap-2 sm:px-2.5">
+        <div className="flex h-[52px] items-center gap-1 px-2 sm:gap-1.5 sm:px-2.5">
           <IconButton
             label="Rooms and menu"
             tooltipSide="bottom"
@@ -232,7 +262,13 @@ export function ChatHeader({
 
           <button
             type="button"
-            onClick={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
+            onClick={() => {
+              if (room.isDraft && room.draftPeerId) {
+                useRoomUi.getState().openProfile(room.draftPeerId);
+              } else {
+                useRoomUi.getState().setInfoOpen(!infoOpen);
+              }
+            }}
             className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pl-0.5 pr-2 text-left transition-colors duration-150 hover:bg-raised/60"
             aria-label={`${room.title}, toggle room info`}
           >
@@ -259,14 +295,37 @@ export function ChatHeader({
               )}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
-                {room.title}
+              <span className="flex items-center gap-1.5">
+                <span className="truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
+                  {room.title}
+                </span>
+                {room.kind === "group" && room.hasPassword && (
+                  <Lock className="size-3 shrink-0 text-subtle" aria-label="Password protected" />
+                )}
+                {room.muted && (
+                  <BellOff className="size-3 shrink-0 text-subtle" aria-label="Muted" />
+                )}
               </span>
               <RoomStatus room={room} />
             </span>
           </button>
 
           {room.kind !== "saved" && room.kind !== "dm" && <LiveMembers />}
+
+          {canMute && (
+            <MuteMenu
+              room={room}
+              trigger={
+                <IconButton
+                  label={room.muted ? "Unmute notifications" : "Mute notifications"}
+                  tooltipSide="bottom"
+                  className={cn(room.muted && "text-subtle hover:text-ink")}
+                >
+                  {room.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
+                </IconButton>
+              }
+            />
+          )}
 
           {canStream && (
             <IconButton
@@ -286,15 +345,74 @@ export function ChatHeader({
 
           <ThemeToggle className="hidden sm:inline-flex" />
 
-          <IconButton
-            label={infoOpen ? "Close room info" : "Room info"}
-            tooltipSide="bottom"
-            onClick={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
-            aria-pressed={infoOpen}
-            className={cn(infoOpen && "bg-accent-subtle text-accent-text hover:bg-accent-subtle hover:text-accent-text")}
-          >
-            <MoreVertical aria-hidden="true" />
-          </IconButton>
+          {!room.isDraft && (
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <IconButton
+                  label="Room menu"
+                  tooltipSide="bottom"
+                  className={cn(infoOpen && "bg-accent-subtle text-accent-text hover:bg-accent-subtle hover:text-accent-text")}
+                >
+                  <MoreVertical aria-hidden="true" />
+                </IconButton>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content className={cn(menuContentClass, "w-52")} align="end" sideOffset={8} collisionPadding={12}>
+                  <DropdownMenu.Item
+                    className={menuItemClass}
+                    onSelect={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
+                  >
+                    <Info aria-hidden="true" />
+                    {infoOpen ? "Close room info" : room.kind === "dm" ? "Chat info" : "Room info"}
+                  </DropdownMenu.Item>
+
+                  {room.kind === "dm" && (
+                    <>
+                      <DropdownMenu.Separator className={menuSeparatorClass} />
+                      <DropdownMenu.Item
+                        className={cn(menuItemClass, menuDangerItemClass)}
+                        onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+                      >
+                        <Trash2 aria-hidden="true" /> Delete chat
+                      </DropdownMenu.Item>
+                    </>
+                  )}
+
+                  {room.kind === "group" && (
+                    <>
+                      <DropdownMenu.Separator className={menuSeparatorClass} />
+                      <DropdownMenu.Item
+                        className={cn(menuItemClass, menuDangerItemClass)}
+                        onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "leave" })}
+                      >
+                        <LogOut aria-hidden="true" /> Leave group
+                      </DropdownMenu.Item>
+                      {room.myRole === "owner" && (
+                        <DropdownMenu.Item
+                          className={cn(menuItemClass, menuDangerItemClass)}
+                          onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+                        >
+                          <Trash2 aria-hidden="true" /> Delete group
+                        </DropdownMenu.Item>
+                      )}
+                    </>
+                  )}
+
+                  {room.kind === "saved" && (
+                    <>
+                      <DropdownMenu.Separator className={menuSeparatorClass} />
+                      <DropdownMenu.Item
+                        className={cn(menuItemClass, menuDangerItemClass)}
+                        onSelect={() => useRoomUi.getState().askRoomAction({ room, mode: "delete" })}
+                      >
+                        <Trash2 aria-hidden="true" /> Clear saved messages
+                      </DropdownMenu.Item>
+                    </>
+                  )}
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
+          )}
         </div>
         <LiveStreamBanner room={room} />
         <PinnedBar room={room} onJump={onJump} />

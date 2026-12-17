@@ -1,23 +1,25 @@
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 RUN apk add --no-cache openssl
 
-COPY package.json package-lock.json* ./
+COPY package.json package-lock.json ./
 COPY prisma ./prisma
 
-RUN npm ci
+RUN npm ci --no-audit --no-fund
 COPY . .
 
 ENV DATABASE_URL="file:/app/data/gosip.db"
-RUN npx prisma generate && npm run build
+RUN npm run build && rm -rf node_modules/emoji-datasource-apple/img/apple/sheets* node_modules/emoji-datasource-apple/emoji_pretty.json
 
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 RUN apk add --no-cache openssl
 
 ENV NODE_ENV=production
+ENV HOSTNAME="0.0.0.0"
+ENV PORT=3000
 ENV DATABASE_URL="file:/app/data/gosip.db"
 ENV GOSIP_DATA_DIR="/app/data"
 
@@ -29,4 +31,4 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/package.json ./package.json
 
-CMD ["sh", "-c", "npx prisma db push --skip-generate && npm start"]
+CMD ["sh", "-c", "mkdir -p /app/data && npx prisma db push --skip-generate && npm start"]

@@ -4,4 +4,5 @@ export const { dynamic, dynamicParams, revalidate, generateStaticParams, GET } =
   createSerwistRoute({
     swSrc: "src/sw.ts",
     useNativeEsbuild: true,
+    esbuildOptions: { target: "es2022" },
   });

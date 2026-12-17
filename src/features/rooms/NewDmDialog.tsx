@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { ApiError, roomsApi, usersApi } from "@/features/chat/api";
 import { useAuth } from "@/features/auth/store";
 import { useCoarsePointer } from "@/hooks/useMediaQuery";
-import type { UserPublic } from "@/shared/chat";
+import type { RoomInfo, UserPublic } from "@/shared/chat";
 
 export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient();
@@ -32,11 +32,20 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
     if (openingId) return;
     setOpeningId(target.id);
     try {
-      const { room } = await roomsApi.dm({ userId: target.id });
-      await queryClient.invalidateQueries({ queryKey: ["rooms"] });
+      // Check cached rooms first for instant navigation without creating an empty DM row in DB
+      const cached = queryClient.getQueryData<{ rooms: RoomInfo[] }>(["rooms"])?.rooms;
+      const existingCached = cached?.find((r) => r.kind === "dm" && r.peer?.id === target.id);
+      if (existingCached) {
+        onOpenChange(false);
+        setQuery("");
+        router.push(existingCached.href);
+        return;
+      }
+
+      const { room } = await roomsApi.lookupDm({ userId: target.id });
       onOpenChange(false);
       setQuery("");
-      router.push(room.href);
+      router.push(room ? room.href : `/dm/${target.id}`);
     } catch (err) {
       sileo.error({ title: "Couldn't open chat", description: err instanceof ApiError ? err.message : undefined });
     } finally {
@@ -55,7 +64,7 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <MessageSquarePlus className="size-4 text-accent-text" aria-hidden="true" /> New message
         </span>
       }
-      description="Find someone by @username or name to start a direct chat."
+      description="Find someone by @username or name. The chat is created once you send your first message."
       className="max-w-[420px]"
     >
       <div className="space-y-3">

@@ -175,7 +175,7 @@ export function MessageList({
     <div className="relative min-h-0 flex-1">
       {messages.length === 0 && (
         <div className="pointer-events-none absolute inset-0" style={{ paddingTop: topInset, paddingBottom: bottomInset }}>
-          <EmptyState title={title} />
+          <EmptyState title={title} isDraft={roomInfo.isDraft} />
         </div>
       )}
       <Virtuoso<Message, ListContext>

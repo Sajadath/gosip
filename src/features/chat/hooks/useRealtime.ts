@@ -6,21 +6,61 @@ import { useEffect } from "react";
 import { sileo } from "sileo";
 import type { Room, ServerEvent } from "@/shared/chat";
 import { useAuth } from "@/features/auth/store";
+import { useNotifications } from "@/features/notifications/store";
 import { streamEngine } from "@/features/stream/engine";
 import { useStreamStore } from "@/features/stream/store";
-import { messagesKey, patchMessage, removeMessage, upsertMessage } from "../cache";
+import { roomsApi } from "../api";
+import { messagesKey, patchMessage, patchRoomInCache, removeMessage, upsertMessage } from "../cache";
 import { useRoomUi } from "../stores/room";
 import { useUploads } from "../stores/uploads";
+import { selfDeletedRooms } from "../components/DeleteLeaveDialog";
+import { isDraftRoomId } from "./useMessages";
 
-/** Subscribes to the authenticated room SSE stream and folds events into query cache, presence, and live streams. */
+/** Subscribes to the authenticated room SSE stream and coordinates read state, presence, typing, and live streams. */
 export function useRealtime(room: Room) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { user } = useAuth();
   const userId = user?.id;
+  const isDraft = isDraftRoomId(room);
+
+  // Register this room as the active room for GlobalRealtimeBridge & Notifications
+  useEffect(() => {
+    useNotifications.getState().setActiveRoomId(room);
+    return () => {
+      if (useNotifications.getState().activeRoomId === room) {
+        useNotifications.getState().setActiveRoomId(null);
+      }
+    };
+  }, [room]);
+
+  // Mark real rooms read on enter & whenever returning to the browser tab
+  useEffect(() => {
+    if (!userId || isDraft) return;
+
+    const markRead = () => {
+      if (document.hidden) return;
+      patchRoomInCache(queryClient, room, (r) => (r.unreadCount ? { ...r, unreadCount: 0 } : r));
+      void roomsApi.markRead(room);
+    };
+
+    markRead();
+    document.addEventListener("visibilitychange", markRead);
+    window.addEventListener("focus", markRead);
+    return () => {
+      document.removeEventListener("visibilitychange", markRead);
+      window.removeEventListener("focus", markRead);
+    };
+  }, [room, userId, isDraft, queryClient]);
 
   useEffect(() => {
     if (!userId) return;
+    if (isDraft) {
+      useRoomUi.getState().setConnection("online");
+      useStreamStore.getState().setRoom(room);
+      return;
+    }
+
     const ui = useRoomUi.getState();
     ui.setConnection("connecting");
     useStreamStore.getState().setRoom(room);
@@ -57,7 +97,6 @@ export function useRealtime(room: Room) {
           break;
         case "members":
           state.setMembers(data.members);
-          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         case "streams":
           streamEngine.syncRoomStreams(room, data.streams);
@@ -66,13 +105,14 @@ export function useRealtime(room: Room) {
           void streamEngine.handleSignal(room, data.streamId, data.fromPeerId, data.signal);
           break;
         case "room.updated":
-          state.setRoomInfo(data.room);
-          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
+          state.setRoomInfo({ ...(state.roomInfo ?? data.room), ...data.room });
           break;
         case "room.deleted":
           source.close();
           void streamEngine.leaveOrStop(room);
-          sileo.info({ title: "This chat was deleted" });
+          if (!selfDeletedRooms.has(room)) {
+            sileo.info({ title: "This chat was deleted" });
+          }
           void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           router.replace("/chat");
           break;
@@ -98,7 +138,9 @@ export function useRealtime(room: Room) {
           if (message.sender.id) state.clearTyping(message.sender.id);
           const mine = message.sender.id === userId;
           if (!mine && !state.atBottom) state.bumpUnread();
-          if (!mine && document.hidden) notifyHidden();
+          if (!mine && state.atBottom && !document.hidden) {
+            void roomsApi.markRead(room);
+          }
 
           // Push Twitch/YouTube-style floating pop-up chat overlay when watching/hosting in fullscreen or chat-hidden mode
           const st = useStreamStore.getState();
@@ -124,17 +166,13 @@ export function useRealtime(room: Room) {
               });
             }
           }
-
-          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         }
         case "message.updated":
           upsertMessage(queryClient, room, data.message);
-          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         case "message.deleted":
           removeMessage(queryClient, room, data.id);
-          void queryClient.invalidateQueries({ queryKey: ["rooms"] });
           break;
         case "message.reactions": {
           const reactions = data.reactions.length > 0 ? data.reactions : undefined;
@@ -156,30 +194,5 @@ export function useRealtime(room: Room) {
       useStreamStore.getState().setPeerId(null);
       useStreamStore.getState().setStreams([]);
     };
-  }, [room, userId, queryClient, router]);
-
-  useEffect(() => {
-    useRoomUi.getState().reset();
-    return () => useRoomUi.getState().reset();
-  }, [room]);
-
-  useEffect(() => {
-    const clear = () => {
-      if (document.hidden || baseTitle === undefined) return;
-      document.title = baseTitle;
-      baseTitle = undefined;
-      hiddenCount = 0;
-    };
-    document.addEventListener("visibilitychange", clear);
-    return () => document.removeEventListener("visibilitychange", clear);
-  }, []);
-}
-
-let hiddenCount = 0;
-let baseTitle: string | undefined;
-
-function notifyHidden() {
-  baseTitle ??= document.title;
-  hiddenCount += 1;
-  document.title = `(${hiddenCount}) ${baseTitle}`;
+  }, [room, userId, isDraft, queryClient, router]);
 }

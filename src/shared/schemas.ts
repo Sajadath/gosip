@@ -111,6 +111,11 @@ export const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(LIMITS.pageSize),
 });
 
+export const roomPasswordSchema = z
+  .string()
+  .min(LIMITS.minRoomPasswordLength, `Room password must be at least ${LIMITS.minRoomPasswordLength} characters`)
+  .max(LIMITS.maxRoomPasswordLength, `Room password must be at most ${LIMITS.maxRoomPasswordLength} characters`);
+
 export const createRoomSchema = z.object({
   title: z
     .string()
@@ -123,6 +128,8 @@ export const createRoomSchema = z.object({
     .max(LIMITS.maxRoomDescriptionLength, `Description can be up to ${LIMITS.maxRoomDescriptionLength} characters`)
     .optional()
     .default(""),
+  password: roomPasswordSchema,
+  allowMemberAdd: z.boolean().optional().default(false),
   memberUsernames: z.array(usernameSchema).max(50).optional().default([]),
 });
 
@@ -140,20 +147,50 @@ export const updateRoomSchema = z.object({
     .optional(),
   pinnedMessageId: z.string().nullable().optional(),
   resetInviteCode: z.boolean().optional(),
+  password: roomPasswordSchema.optional(),
+  allowMemberAdd: z.boolean().optional(),
 });
 
-export const createDmSchema = z.object({
-  username: usernameSchema.optional(),
-  userId: idSchema.optional(),
-}).refine((value) => !!value.username || !!value.userId, "Provide a username or userId");
+export const createDmSchema = z
+  .object({
+    username: usernameSchema.optional(),
+    userId: idSchema.optional(),
+    initialMessage: z
+      .object({
+        id: idSchema.optional(),
+        text: z
+          .string()
+          .max(LIMITS.maxTextLength, `Message must be at most ${LIMITS.maxTextLength} characters`)
+          .refine((value) => value.trim().length > 0, "Message cannot be empty"),
+      })
+      .optional(),
+  })
+  .refine((value) => !!value.username || !!value.userId, "Provide a username or userId");
 
 export const addMemberSchema = z.object({
   username: usernameSchema.optional(),
   userId: idSchema.optional(),
 }).refine((value) => !!value.username || !!value.userId, "Provide a username or userId");
 
-export const updateMemberRoleSchema = z.object({
-  role: z.enum(["admin", "member"]),
+export const updateMemberRoleSchema = z
+  .object({
+    role: z.enum(["admin", "member"]).optional(),
+    canAddMembers: z.boolean().optional(),
+  })
+  .refine((value) => value.role !== undefined || value.canAddMembers !== undefined, "Provide role or permission update");
+
+export const muteRoomSchema = z.object({
+  muted: z.boolean(),
+  /** Minutes to mute for; omit or null for indefinite mute when muted is true. */
+  durationMinutes: z.number().int().min(1).max(525_600).nullable().optional(),
+});
+
+export const deleteRoomSchema = z.object({
+  scope: z.enum(["me", "both"]).optional().default("both"),
+});
+
+export const leaveRoomSchema = z.object({
+  deleteForEveryone: z.boolean().optional().default(false),
 });
 
 export const kickMemberSchema = z.object({

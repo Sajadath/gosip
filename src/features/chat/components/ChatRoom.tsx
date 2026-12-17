@@ -16,6 +16,7 @@ import { useRoomUi } from "../stores/room";
 import { AudioEngine } from "./AudioEngine";
 import { ChatHeader } from "./ChatHeader";
 import { Composer } from "./Composer";
+import { DeleteLeaveDialog } from "./DeleteLeaveDialog";
 import { Lightbox } from "./Lightbox";
 import { MessageList, type MessageListHandle } from "./MessageList";
 import { EmojiSheet } from "./reactions/EmojiSheet";
@@ -88,8 +89,10 @@ function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
   const room = info.id;
 
   useEffect(() => {
-    useRoomUi.getState().setRoomInfo(initialInfo);
-  }, [initialInfo]);
+    useRoomUi.getState().resetForRoom(initialInfo);
+    return () => useRoomUi.getState().reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialInfo.id]);
 
   useRealtime(room);
   useUploadProcessor(room);
@@ -181,10 +184,11 @@ function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
         </AnimatePresence>
       </div>
 
-      <RoomInfoSheet room={info} />
+      {!info.isDraft && <RoomInfoSheet room={info} />}
       <UserProfileDialog room={info} />
-      <GoLiveDialog room={room} />
+      {!info.isDraft && <GoLiveDialog room={room} />}
       <DeleteConfirmation room={room} />
+      <DeleteLeaveDialog activeRoomId={room} />
       <EmojiSheet room={room} />
       <Lightbox />
       <AudioEngine />

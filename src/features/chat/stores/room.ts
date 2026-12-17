@@ -5,6 +5,11 @@ import type { Activity, BannedMember, Member, Message, RoomInfo } from "@/shared
 
 export type ConnectionStatus = "connecting" | "online" | "reconnecting";
 
+export interface RoomActionPrompt {
+  room: RoomInfo;
+  mode: "delete" | "leave";
+}
+
 interface RoomUiState {
   connection: ConnectionStatus;
   roomInfo: RoomInfo | null;
@@ -15,6 +20,7 @@ interface RoomUiState {
   atBottom: boolean;
   highlightedId: string | null;
   pendingDelete: Message | null;
+  roomAction: RoomActionPrompt | null;
   infoOpen: boolean;
   sidebarOpen: boolean;
   profileUserId: string | null;
@@ -32,10 +38,12 @@ interface RoomUiState {
   setAtBottom: (atBottom: boolean) => void;
   highlight: (id: string | null) => void;
   askDelete: (message: Message | null) => void;
+  askRoomAction: (action: RoomActionPrompt | null) => void;
   setInfoOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
   openProfile: (userId: string | null) => void;
   openPicker: (message: Message | null) => void;
+  resetForRoom: (info: RoomInfo) => void;
   reset: () => void;
 }
 
@@ -51,6 +59,7 @@ const initial = {
   atBottom: true,
   highlightedId: null,
   pendingDelete: null,
+  roomAction: null as RoomActionPrompt | null,
   infoOpen: false,
   sidebarOpen: false,
   profileUserId: null as string | null,
@@ -88,10 +97,12 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   setAtBottom: (atBottom) => set((state) => ({ atBottom, unread: atBottom ? 0 : state.unread })),
   highlight: (highlightedId) => set({ highlightedId }),
   askDelete: (pendingDelete) => set({ pendingDelete }),
+  askRoomAction: (roomAction) => set({ roomAction }),
   setInfoOpen: (infoOpen) => set({ infoOpen }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   openProfile: (profileUserId) => set({ profileUserId }),
   openPicker: (pickerFor) => set({ pickerFor }),
+  resetForRoom: (roomInfo) => set({ ...initial, roomInfo }),
   reset: () => set(initial),
 }));
 

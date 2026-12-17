@@ -6,6 +6,7 @@ import type { Transition } from "motion/react";
  * without sluggish wobble or jarring linear cuts.
  */
 export const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+export const EASE_SMOOTH = [0.22, 1, 0.36, 1] as const;
 
 /** Sliding tab indicators, segmented controls, active room pills. */
 export const SPRING_PILL: Transition = {
@@ -31,7 +32,7 @@ export const SPRING_BOUNCY: Transition = {
   mass: 0.7,
 };
 
-/** Sidebars, right Room Info island, horizontal tab slides. */
+/** Horizontal tab slides and internal drawers. */
 export const SPRING_PANEL: Transition = {
   type: "spring",
   stiffness: 380,
@@ -39,8 +40,14 @@ export const SPRING_PANEL: Transition = {
   mass: 0.9,
 };
 
+/** Smooth non-overshooting width expand/collapse for desktop sidebars (eliminates end-of-close snap). */
+export const TRANSITION_SIDEBAR: Transition = {
+  duration: 0.28,
+  ease: EASE_SMOOTH,
+};
+
 /** Smooth height expand/collapse for reply bars, QR card, NowPlayingBar. */
 export const TRANSITION_COLLAPSE: Transition = {
   duration: 0.24,
-  ease: EASE_OUT_EXPO,
+  ease: EASE_SMOOTH,
 };

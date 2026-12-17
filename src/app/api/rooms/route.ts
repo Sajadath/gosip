@@ -20,6 +20,8 @@ export const POST = handler(async (request: NextRequest) => {
   const room = await createGroup({
     title: input.title,
     description: input.description,
+    password: input.password,
+    allowMemberAdd: input.allowMemberAdd,
     memberUsernames: input.memberUsernames,
     creator: user,
   });

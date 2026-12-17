@@ -1,21 +1,131 @@
-import type { Member, MemberRole, Room, ServerEvent } from "@/shared/chat";
+import type { Member, MemberRole, Room, ServerEvent, UserServerEvent } from "@/shared/chat";
 import { createId } from "@/shared/id";
 import { avatarUrl } from "./config";
 import { ensureDbReady, prisma } from "./db";
 
 type Send = (event: ServerEvent) => void;
+type UserSend = (event: UserServerEvent) => void;
 type Close = () => void;
+
+interface UserConn {
+  connId: string;
+  send: UserSend;
+  close: Close;
+}
 
 const globalHubs = globalThis as unknown as {
   __gosipRoomHubsV2?: Map<string, RoomHub>;
+  __gosipUserHubsV1?: Map<string, Map<string, UserConn>>;
   __gosipGlobalPresence?: Map<string, number>;
+  __gosipPresenceTimers?: Map<string, ReturnType<typeof setTimeout>>;
 };
 
 const hubs = (globalHubs.__gosipRoomHubsV2 ??= new Map<string, RoomHub>());
+const userHubs = (globalHubs.__gosipUserHubsV1 ??= new Map<string, Map<string, UserConn>>());
 const globalPresence = (globalHubs.__gosipGlobalPresence ??= new Map<string, number>());
+const presenceTimers = (globalHubs.__gosipPresenceTimers ??= new Map<string, ReturnType<typeof setTimeout>>());
 
 export function isUserOnline(userId: string): boolean {
   return (globalPresence.get(userId) ?? 0) > 0;
+}
+
+export function publishToUser(userId: string, event: UserServerEvent) {
+  const conns = userHubs.get(userId);
+  if (!conns || conns.size === 0) return;
+  for (const conn of conns.values()) {
+    try {
+      conn.send(event);
+    } catch {
+      // Broken connections clean up on abort.
+    }
+  }
+}
+
+export function publishToUsers(userIds: Iterable<string>, event: UserServerEvent) {
+  for (const userId of userIds) {
+    publishToUser(userId, event);
+  }
+}
+
+function schedulePresenceBroadcast(userId: string) {
+  const existing = presenceTimers.get(userId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(async () => {
+    presenceTimers.delete(userId);
+    if (userHubs.size === 0) return;
+    try {
+      const online = isUserOnline(userId);
+      const lastSeenAt = new Date().toISOString();
+      // Find connected peers sharing any room with this user so we only notify relevant clients.
+      const myRooms = await prisma.roomMember.findMany({
+        where: { userId },
+        select: { roomId: true },
+      });
+      if (myRooms.length === 0) return;
+      const roomIds = myRooms.map((r) => r.roomId);
+      const connectedUserIds = [...userHubs.keys()].filter((id) => id !== userId);
+      if (connectedUserIds.length === 0) return;
+
+      const peerMemberships = await prisma.roomMember.findMany({
+        where: {
+          roomId: { in: roomIds },
+          userId: { in: connectedUserIds },
+        },
+        select: { userId: true },
+        distinct: ["userId"],
+      });
+
+      const event: UserServerEvent = { type: "inbox.presence", userId, online, lastSeenAt };
+      for (const row of peerMemberships) {
+        publishToUser(row.userId, event);
+      }
+
+      // Also refresh member lists for active room hubs containing this user
+      for (const roomId of roomIds) {
+        const hub = hubs.get(roomId);
+        if (hub) hub.announceMembers();
+      }
+    } catch {
+      // Best-effort presence update
+    }
+  }, 200);
+  presenceTimers.set(userId, timer);
+}
+
+/** Subscribes an authenticated user tab to the global live inbox SSE stream. */
+export function subscribeUser(userId: string, send: UserSend, close: Close) {
+  const connId = createId(14);
+  let conns = userHubs.get(userId);
+  if (!conns) {
+    conns = new Map<string, UserConn>();
+    userHubs.set(userId, conns);
+  }
+  const wasOnline = isUserOnline(userId);
+  conns.set(connId, { connId, send, close });
+  globalPresence.set(userId, (globalPresence.get(userId) ?? 0) + 1);
+
+  if (!wasOnline) {
+    schedulePresenceBroadcast(userId);
+  }
+
+  const unsubscribe = () => {
+    const map = userHubs.get(userId);
+    if (!map || !map.delete(connId)) return;
+    if (map.size === 0) userHubs.delete(userId);
+
+    const nextCount = (globalPresence.get(userId) ?? 1) - 1;
+    if (nextCount <= 0) {
+      globalPresence.delete(userId);
+      void prisma.user
+        .update({ where: { id: userId }, data: { lastSeenAt: new Date() } })
+        .catch(() => undefined)
+        .finally(() => schedulePresenceBroadcast(userId));
+    } else {
+      globalPresence.set(userId, nextCount);
+    }
+  };
+
+  return { connId, unsubscribe };
 }
 
 class RoomHub {
@@ -59,6 +169,7 @@ class RoomHub {
           bio: row.user.bio || undefined,
           avatarUrl: avatarUrl(row.user.avatarPath),
           role,
+          canAddMembers: row.canAddMembers,
           owner: role === "owner",
           online: isOnline,
           joinedAt: row.joinedAt.toISOString(),
@@ -88,9 +199,11 @@ class RoomHub {
   subscribe(userId: string, send: Send, close: Close, onDisconnect?: (peerId: string) => void) {
     const peerId = createId(14);
     const wasOnline = this.onlineIds().has(userId);
+    const wasGlobalOnline = isUserOnline(userId);
     this.connections.set(peerId, { peerId, userId, send, close });
     globalPresence.set(userId, (globalPresence.get(userId) ?? 0) + 1);
     if (!wasOnline) this.announceMembers();
+    if (!wasGlobalOnline) schedulePresenceBroadcast(userId);
 
     const unsubscribe = () => {
       if (!this.connections.delete(peerId)) return;
@@ -101,10 +214,17 @@ class RoomHub {
       else globalPresence.set(userId, nextCount);
 
       if (this.onlineIds().has(userId)) return;
-      void prisma.user
-        .update({ where: { id: userId }, data: { lastSeenAt: new Date() } })
-        .catch(() => undefined)
-        .finally(() => this.announceMembers());
+      if (nextCount <= 0) {
+        void prisma.user
+          .update({ where: { id: userId }, data: { lastSeenAt: new Date() } })
+          .catch(() => undefined)
+          .finally(() => {
+            this.announceMembers();
+            schedulePresenceBroadcast(userId);
+          });
+      } else {
+        this.announceMembers();
+      }
     };
 
     return { peerId, unsubscribe };

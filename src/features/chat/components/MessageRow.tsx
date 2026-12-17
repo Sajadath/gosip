@@ -290,13 +290,13 @@ function MessageRowImpl({
           dir="auto"
           className={cn(
             "flow-root whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
-            bare ? "px-1 text-5xl leading-tight" : "px-3 pb-1.5",
+            bare ? "px-1 leading-tight" : "px-3 pb-1.5",
             !bare && (showName && !attachment && !replyTo ? "pt-0.5" : "pt-1.5"),
             visualMedia && "px-2 pb-1.5",
           )}
         >
-          <RichText text={text} mine={mine && !bare} />
-          <span className={cn("float-end ms-2.5 mt-[0.35em]", bare && "mt-5 text-sm")}>
+          <RichText text={text} mine={mine && !bare} bare={bare} />
+          <span className={cn("float-end ms-2.5 mt-[0.35em]", bare && "mt-7 text-sm")}>
             <Meta message={message} mine={mine} bare={bare} />
           </span>
         </p>

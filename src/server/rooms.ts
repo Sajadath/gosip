@@ -12,16 +12,19 @@ import {
   type PinnedMessagePreview,
   type Room,
   type RoomInfo,
+  type RoomJoinPreview,
   type RoomKind,
 } from "@/shared/chat";
 import { createId } from "@/shared/id";
-import { toPublicUser } from "./auth";
+import { hashPassword, toPublicUser, verifyPassword } from "./auth";
 import { deleteAvatarFile } from "./avatars";
 import { avatarUrl } from "./config";
 import { ensureDbReady, prisma } from "./db";
 import { HttpError } from "./http";
-import { getHub, isUserOnline } from "./realtime";
+import { getHub, isUserOnline, publishToUser } from "./realtime";
 import { deleteRoomStorage } from "./storage-cleanup";
+
+const FOREVER_MUTE_DATE = new Date("9999-12-31T00:00:00.000Z");
 
 export function savedRoomId(userId: string): string {
   return `saved_${userId}`;
@@ -59,7 +62,7 @@ function toPinnedPreview(msg: {
   };
 }
 
-function toLastPreview(msg: {
+export function toLastPreview(msg: {
   id: string;
   senderName: string;
   text: string;
@@ -79,20 +82,24 @@ function toLastPreview(msg: {
 }
 
 export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise<RoomInfo> {
-  const [membership, memberCount, owner, pinned, lastMsg, dmOther] = await Promise.all([
-    prisma.roomMember.findUnique({ where: { roomId_userId: { roomId: room.id, userId: viewerId } } }),
+  const membership = await prisma.roomMember.findUnique({
+    where: { roomId_userId: { roomId: room.id, userId: viewerId } },
+  });
+  const clearedFilter = membership?.clearedAt ? { createdAt: { gt: membership.clearedAt } } : {};
+
+  const [memberCount, owner, pinned, lastMsg, dmOther] = await Promise.all([
     prisma.roomMember.count({ where: { roomId: room.id } }),
     room.ownerId
       ? prisma.user.findUnique({ where: { id: room.ownerId }, select: { id: true, displayName: true } })
       : null,
     room.pinnedMessageId
       ? prisma.message.findFirst({
-          where: { id: room.pinnedMessageId, roomId: room.id },
+          where: { id: room.pinnedMessageId, roomId: room.id, ...clearedFilter },
           select: { id: true, senderName: true, text: true, attachmentKind: true, attachmentVoice: true },
         })
       : null,
     prisma.message.findFirst({
-      where: { roomId: room.id },
+      where: { roomId: room.id, ...clearedFilter },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: { id: true, senderName: true, text: true, createdAt: true, attachmentKind: true, attachmentVoice: true },
     }),
@@ -105,7 +112,35 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
   ]);
 
   const kind = asKind(room.kind);
+  const role = membership ? asRole(membership.role) : undefined;
   const peer = dmOther?.user ? toPublicUser(dmOther.user, isUserOnline(dmOther.user.id)) : null;
+
+  const now = Date.now();
+  const mutedUntil =
+    membership?.mutedUntil && membership.mutedUntil.getTime() > now ? membership.mutedUntil.toISOString() : null;
+  const muted = Boolean(mutedUntil);
+
+  let unreadCount = 0;
+  if (membership && kind !== "saved" && lastMsg) {
+    const effectiveReadAt =
+      membership.clearedAt && membership.clearedAt > membership.lastReadAt
+        ? membership.clearedAt
+        : membership.lastReadAt;
+    if (lastMsg.createdAt > effectiveReadAt) {
+      unreadCount = await prisma.message.count({
+        where: {
+          roomId: room.id,
+          createdAt: { gt: effectiveReadAt },
+          OR: [{ senderId: null }, { senderId: { not: viewerId } }],
+        },
+      });
+    }
+  }
+
+  const canAddMembers =
+    kind === "group"
+      ? role === "owner" || role === "admin" || room.allowMemberAdd || Boolean(membership?.canAddMembers)
+      : false;
 
   return {
     id: room.id,
@@ -115,16 +150,45 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
     avatarUrl: kind === "dm" && peer ? peer.avatarUrl : avatarUrl(room.avatarPath),
     href: roomHref(room.id),
     inviteCode: kind === "group" ? room.inviteCode : null,
-    myRole: membership ? asRole(membership.role) : undefined,
+    myRole: role,
     memberCount,
     onlineCount: getHub(room.id).onlineCount(),
     pinnedMessage: toPinnedPreview(pinned),
     peer,
     lastMessage: toLastPreview(lastMsg),
+    hasPassword: kind === "group" ? Boolean(room.passwordHash) : false,
+    allowMemberAdd: kind === "group" ? room.allowMemberAdd : false,
+    canAddMembers,
+    muted,
+    mutedUntil,
+    unreadCount,
     createdAt: room.createdAt.toISOString(),
     updatedAt: room.updatedAt.toISOString(),
     createdBy: owner ? { id: owner.id, name: owner.displayName } : null,
   };
+}
+
+/** Pushes personalized room.upsert updates to every member of a room over the global user SSE stream. */
+export async function broadcastRoomUpsertToMembers(room: PrismaRoom, memberIds?: string[]) {
+  const ids =
+    memberIds ??
+    (
+      await prisma.roomMember.findMany({
+        where: { roomId: room.id },
+        select: { userId: true },
+      })
+    ).map((m) => m.userId);
+
+  await Promise.all(
+    ids.map(async (uid) => {
+      try {
+        const info = await buildRoomInfo(room, uid);
+        publishToUser(uid, { type: "inbox.room.upsert", room: info });
+      } catch {
+        // ignore individual delivery failures
+      }
+    }),
+  );
 }
 
 /** Ensures the user's private Saved Messages room exists. */
@@ -173,7 +237,13 @@ export async function listUserRooms(userId: string): Promise<RoomInfo[]> {
   await Promise.all([ensureSavedRoom(userId), ensureLoungeMembership(userId)]);
 
   const memberships = await prisma.roomMember.findMany({
-    where: { userId },
+    where: {
+      userId,
+      hidden: false,
+      room: {
+        OR: [{ kind: { not: "dm" } }, { messages: { some: {} } }],
+      },
+    },
     include: { room: true },
   });
 
@@ -181,7 +251,6 @@ export async function listUserRooms(userId: string): Promise<RoomInfo[]> {
   return infos.sort((a, b) => {
     const aTime = a.lastMessage?.createdAt ?? a.updatedAt ?? a.createdAt ?? "";
     const bTime = b.lastMessage?.createdAt ?? b.updatedAt ?? b.createdAt ?? "";
-    // Keep public lounge & saved messages easy to find if both empty
     if (aTime !== bTime) return bTime.localeCompare(aTime);
     if (a.kind === "saved") return -1;
     if (b.kind === "saved") return 1;
@@ -198,17 +267,7 @@ export interface RoomAccessContext {
   info: RoomInfo;
 }
 
-/**
- * Resolves a room by ID or group inviteCode, verifies ban & membership rules,
- * auto-joins Lounge or invite-link visitors when allowed, and returns access context.
- */
-export async function requireRoomAccess(
-  roomIdOrCode: string,
-  userId: string,
-  options: { allowInviteJoin?: boolean } = {},
-): Promise<RoomAccessContext> {
-  await ensureDbReady();
-
+async function resolveRoomByIdOrCode(roomIdOrCode: string) {
   let room = await prisma.room.findUnique({ where: { id: roomIdOrCode } });
   let matchedByInvite = false;
 
@@ -217,6 +276,35 @@ export async function requireRoomAccess(
     matchedByInvite = !!room;
   }
 
+  return { room, matchedByInvite };
+}
+
+async function buildJoinPreview(room: PrismaRoom): Promise<RoomJoinPreview> {
+  const memberCount = await prisma.roomMember.count({ where: { roomId: room.id } });
+  return {
+    id: room.id,
+    title: room.title,
+    description: room.description || undefined,
+    avatarUrl: avatarUrl(room.avatarPath),
+    memberCount,
+    hasPassword: Boolean(room.passwordHash),
+    inviteCode: room.inviteCode ?? room.id,
+  };
+}
+
+/**
+ * Resolves a room by ID or group inviteCode, verifies ban & membership rules,
+ * auto-joins Lounge or unprotected invite-link visitors when allowed, and returns access context.
+ * Password-protected groups NEVER auto-join without verifying the password via joinGroupWithPassword().
+ */
+export async function requireRoomAccess(
+  roomIdOrCode: string,
+  userId: string,
+  options: { allowInviteJoin?: boolean } = {},
+): Promise<RoomAccessContext> {
+  await ensureDbReady();
+
+  const { room, matchedByInvite } = await resolveRoomByIdOrCode(roomIdOrCode);
   if (!room) throw new HttpError(404, "Room not found");
 
   if (room.kind === "saved" && room.ownerId !== userId) {
@@ -238,36 +326,99 @@ export async function requireRoomAccess(
   });
 
   if (!member) {
-    const canJoin =
-      room.kind === "lounge" ||
-      (room.kind === "group" && options.allowInviteJoin && (matchedByInvite || room.inviteCode === roomIdOrCode));
-
-    if (!canJoin) {
+    if (room.kind === "lounge") {
+      member = await prisma.roomMember.create({
+        data: { id: createId(16), roomId: room.id, userId, role: "member" },
+      });
+      getHub(room.id).announceMembers();
+    } else if (room.kind === "group" && options.allowInviteJoin && (matchedByInvite || room.inviteCode === roomIdOrCode)) {
+      if (room.passwordHash) {
+        const preview = await buildJoinPreview(room);
+        throw new HttpError(403, "This private room requires a password to join", "PASSWORD_REQUIRED", { preview });
+      }
+      member = await prisma.roomMember.create({
+        data: { id: createId(16), roomId: room.id, userId, role: "member" },
+      });
+      getHub(room.id).announceMembers();
+      void broadcastRoomUpsertToMembers(room, [userId]);
+    } else {
       throw new HttpError(403, "You are not a member of this room");
     }
-
-    member = await prisma.roomMember.create({
-      data: { id: createId(16), roomId: room.id, userId, role: "member" },
-    });
-    getHub(room.id).announceMembers();
   }
 
   const info = await buildRoomInfo(room, userId);
   return { room, member, role: asRole(member.role), info };
 }
 
+/** Verifies password (if required) and enrolls a user into a private group by invite code or id. */
+export async function joinGroupWithPassword(
+  codeOrId: string,
+  userId: string,
+  password?: string,
+): Promise<RoomInfo> {
+  await ensureDbReady();
+  const { room } = await resolveRoomByIdOrCode(codeOrId);
+  if (!room || room.kind !== "group") {
+    throw new HttpError(404, "Group not found");
+  }
+
+  const ban = await prisma.roomBan.findUnique({
+    where: { roomId_userId: { roomId: room.id, userId } },
+  });
+  if (ban) {
+    throw new HttpError(
+      403,
+      ban.reason ? `You were banned from this group: ${ban.reason}` : "You were banned from this group",
+    );
+  }
+
+  const existingMember = await prisma.roomMember.findUnique({
+    where: { roomId_userId: { roomId: room.id, userId } },
+  });
+  if (existingMember) {
+    return buildRoomInfo(room, userId);
+  }
+
+  if (room.passwordHash) {
+    if (!password) {
+      const preview = await buildJoinPreview(room);
+      throw new HttpError(403, "Password required to join this private room", "PASSWORD_REQUIRED", { preview });
+    }
+    const valid = await verifyPassword(password, room.passwordHash);
+    if (!valid) {
+      const preview = await buildJoinPreview(room);
+      throw new HttpError(403, "Incorrect room password", "INVALID_ROOM_PASSWORD", { preview });
+    }
+  }
+
+  await prisma.roomMember.create({
+    data: { id: createId(16), roomId: room.id, userId, role: "member" },
+  });
+  getHub(room.id).announceMembers();
+
+  const info = await buildRoomInfo(room, userId);
+  publishToUser(userId, { type: "inbox.room.upsert", room: info });
+  return info;
+}
+
 export async function createGroup({
   title,
   description,
+  password,
+  allowMemberAdd,
   memberUsernames,
   creator,
 }: {
   title: string;
   description?: string;
+  password: string;
+  allowMemberAdd?: boolean;
   memberUsernames?: string[];
   creator: User;
 }): Promise<RoomInfo> {
   await ensureDbReady();
+
+  const passwordHash = await hashPassword(password);
 
   const extraUsers =
     memberUsernames && memberUsernames.length > 0
@@ -296,20 +447,57 @@ export async function createGroup({
         description: (description ?? "").trim(),
         inviteCode: code,
         ownerId: creator.id,
+        passwordHash,
+        allowMemberAdd: Boolean(allowMemberAdd),
         members: {
           create: [
-            { id: createId(16), userId: creator.id, role: "owner" },
-            ...extraUsers.map((u) => ({ id: createId(16), userId: u.id, role: "member" })),
+            { id: createId(16), userId: creator.id, role: "owner", canAddMembers: true },
+            ...extraUsers.map((u) => ({ id: createId(16), userId: u.id, role: "member", canAddMembers: false })),
           ],
         },
       },
     });
-    return buildRoomInfo(room, creator.id);
+
+    const creatorInfo = await buildRoomInfo(room, creator.id);
+    publishToUser(creator.id, { type: "inbox.room.upsert", room: creatorInfo });
+    if (extraUsers.length > 0) {
+      void broadcastRoomUpsertToMembers(
+        room,
+        extraUsers.map((u) => u.id),
+      );
+    }
+    return creatorInfo;
   }
 
   throw new HttpError(500, "Could not allocate a group code");
 }
 
+/** Looks up an existing visible DM room without creating one in the database. */
+export async function findExistingDm(viewerId: string, targetUserId: string): Promise<RoomInfo | null> {
+  await ensureDbReady();
+  if (viewerId === targetUserId) return ensureSavedRoom(viewerId);
+
+  const dmKey = [viewerId, targetUserId].sort().join(":");
+  const room = await prisma.room.findUnique({ where: { dmKey } });
+  if (!room) return null;
+
+  const membership = await prisma.roomMember.findUnique({
+    where: { roomId_userId: { roomId: room.id, userId: viewerId } },
+  });
+  if (!membership || membership.hidden) return null;
+
+  const messageCount = await prisma.message.count({
+    where: {
+      roomId: room.id,
+      ...(membership.clearedAt ? { createdAt: { gt: membership.clearedAt } } : {}),
+    },
+  });
+  if (messageCount === 0) return null;
+
+  return buildRoomInfo(room, viewerId);
+}
+
+/** Persists (or retrieves & unhides) a DM room between viewerId and targetUserId. Should only be called when sending a message. */
 export async function getOrCreateDm(viewerId: string, targetUserId: string): Promise<RoomInfo> {
   await ensureDbReady();
   if (viewerId === targetUserId) return ensureSavedRoom(viewerId);
@@ -336,12 +524,19 @@ export async function getOrCreateDm(viewerId: string, targetUserId: string): Pro
       },
     });
   } else {
-    // Re-add viewer if they had previously left the DM.
-    await prisma.roomMember.upsert({
-      where: { roomId_userId: { roomId: room.id, userId: viewerId } },
-      update: {},
-      create: { id: createId(16), roomId: room.id, userId: viewerId, role: "member" },
-    });
+    // Ensure both participants are members and unhide for the sender (preserving clearedAt history boundary)
+    await Promise.all([
+      prisma.roomMember.upsert({
+        where: { roomId_userId: { roomId: room.id, userId: viewerId } },
+        update: { hidden: false },
+        create: { id: createId(16), roomId: room.id, userId: viewerId, role: "member" },
+      }),
+      prisma.roomMember.upsert({
+        where: { roomId_userId: { roomId: room.id, userId: targetUserId } },
+        update: {},
+        create: { id: createId(16), roomId: room.id, userId: targetUserId, role: "member" },
+      }),
+    ]);
   }
 
   return buildRoomInfo(room, viewerId);
@@ -350,7 +545,14 @@ export async function getOrCreateDm(viewerId: string, targetUserId: string): Pro
 export async function updateGroup(
   roomId: Room,
   actorId: string,
-  patch: { title?: string; description?: string; pinnedMessageId?: string | null; resetInviteCode?: boolean },
+  patch: {
+    title?: string;
+    description?: string;
+    pinnedMessageId?: string | null;
+    resetInviteCode?: boolean;
+    password?: string;
+    allowMemberAdd?: boolean;
+  },
 ): Promise<RoomInfo> {
   const access = await requireRoomAccess(roomId, actorId);
   const { room, role } = access;
@@ -360,11 +562,23 @@ export async function updateGroup(
       throw new HttpError(403, "Only group owners and admins can edit group settings");
     }
   } else if (room.kind === "saved") {
-    if (patch.title !== undefined || patch.description !== undefined || patch.resetInviteCode) {
+    if (
+      patch.title !== undefined ||
+      patch.description !== undefined ||
+      patch.resetInviteCode ||
+      patch.password !== undefined ||
+      patch.allowMemberAdd !== undefined
+    ) {
       throw new HttpError(400, "Only pinned messages can be updated in Saved Messages");
     }
   } else if (room.kind === "dm") {
-    if (patch.title !== undefined || patch.description !== undefined || patch.resetInviteCode) {
+    if (
+      patch.title !== undefined ||
+      patch.description !== undefined ||
+      patch.resetInviteCode ||
+      patch.password !== undefined ||
+      patch.allowMemberAdd !== undefined
+    ) {
       throw new HttpError(400, "Direct message metadata cannot be edited");
     }
   } else if (room.kind === "lounge") {
@@ -391,6 +605,8 @@ export async function updateGroup(
     }
   }
 
+  const nextPasswordHash = patch.password !== undefined ? await hashPassword(patch.password) : undefined;
+
   const updated = await prisma.room.update({
     where: { id: room.id },
     data: {
@@ -398,11 +614,14 @@ export async function updateGroup(
       ...(patch.description !== undefined ? { description: patch.description.trim() } : {}),
       ...(patch.pinnedMessageId !== undefined ? { pinnedMessageId: patch.pinnedMessageId } : {}),
       ...(nextInviteCode !== undefined ? { inviteCode: nextInviteCode } : {}),
+      ...(nextPasswordHash !== undefined ? { passwordHash: nextPasswordHash } : {}),
+      ...(patch.allowMemberAdd !== undefined ? { allowMemberAdd: patch.allowMemberAdd } : {}),
     },
   });
 
   const info = await buildRoomInfo(updated, actorId);
   getHub(room.id).publish({ type: "room.updated", room: info });
+  void broadcastRoomUpsertToMembers(updated);
   return info;
 }
 
@@ -429,6 +648,7 @@ export async function updateGroupAvatar(roomId: Room, actorId: string, newAvatar
 
   const info = await buildRoomInfo(updated, actorId);
   getHub(access.room.id).publish({ type: "room.updated", room: info });
+  void broadcastRoomUpsertToMembers(updated);
   return info;
 }
 
@@ -437,20 +657,31 @@ export async function addMemberToGroup(roomId: Room, actorId: string, targetUser
   if (access.room.kind !== "group") {
     throw new HttpError(400, "Members can only be added to groups");
   }
-  if (access.role !== "owner" && access.role !== "admin") {
-    throw new HttpError(403, "Only owners and admins can add members");
+
+  const isStaff = access.role === "owner" || access.role === "admin";
+  const hasAddPermission = isStaff || access.room.allowMemberAdd || access.member.canAddMembers;
+  if (!hasAddPermission) {
+    throw new HttpError(403, "You don't have permission to add people to this room");
+  }
+
+  const existingBan = await prisma.roomBan.findUnique({
+    where: { roomId_userId: { roomId: access.room.id, userId: targetUser.id } },
+  });
+  if (existingBan && !isStaff) {
+    throw new HttpError(403, "This user is banned from this group");
   }
 
   await prisma.$transaction([
-    prisma.roomBan.deleteMany({ where: { roomId: access.room.id, userId: targetUser.id } }),
+    ...(isStaff ? [prisma.roomBan.deleteMany({ where: { roomId: access.room.id, userId: targetUser.id } })] : []),
     prisma.roomMember.upsert({
       where: { roomId_userId: { roomId: access.room.id, userId: targetUser.id } },
       update: {},
-      create: { id: createId(16), roomId: access.room.id, userId: targetUser.id, role: "member" },
+      create: { id: createId(16), roomId: access.room.id, userId: targetUser.id, role: "member", canAddMembers: false },
     }),
   ]);
 
   getHub(access.room.id).announceMembers();
+  void broadcastRoomUpsertToMembers(access.room, [targetUser.id]);
 }
 
 export async function removeMemberFromGroup(
@@ -510,24 +741,28 @@ export async function removeMemberFromGroup(
     banned: options.ban,
     reason: options.reason || undefined,
   });
+  publishToUser(targetUserId, {
+    type: "inbox.room.removed",
+    roomId: access.room.id,
+    banned: options.ban,
+    reason: options.reason || undefined,
+    roomTitle: access.room.title,
+  });
   hub.announceMembers();
 }
 
-export async function setMemberRole(
+export async function updateMemberPermissions(
   roomId: Room,
   actorId: string,
   targetUserId: string,
-  role: "admin" | "member",
+  patch: { role?: "admin" | "member"; canAddMembers?: boolean },
 ): Promise<void> {
   const access = await requireRoomAccess(roomId, actorId);
   if (access.room.kind !== "group") {
-    throw new HttpError(400, "Roles only apply to groups");
-  }
-  if (access.role !== "owner") {
-    throw new HttpError(403, "Only the group owner can manage admin roles");
+    throw new HttpError(400, "Member permissions only apply to groups");
   }
   if (actorId === targetUserId) {
-    throw new HttpError(400, "You cannot change your own owner role");
+    throw new HttpError(400, "You cannot change your own role or permissions");
   }
 
   const existing = await prisma.roomMember.findUnique({
@@ -535,11 +770,65 @@ export async function setMemberRole(
   });
   if (!existing) throw new HttpError(404, "Member not found in this group");
 
+  const targetRole = asRole(existing.role);
+  if (targetRole === "owner") {
+    throw new HttpError(403, "Owner permissions cannot be modified");
+  }
+
+  if (patch.role !== undefined && access.role !== "owner") {
+    throw new HttpError(403, "Only the group owner can manage admin roles");
+  }
+  if (patch.canAddMembers !== undefined) {
+    if (access.role !== "owner" && !(access.role === "admin" && targetRole === "member")) {
+      throw new HttpError(403, "Only owners and admins can manage add-member permissions");
+    }
+  }
+
   await prisma.roomMember.update({
     where: { id: existing.id },
-    data: { role },
+    data: {
+      ...(patch.role !== undefined ? { role: patch.role } : {}),
+      ...(patch.canAddMembers !== undefined ? { canAddMembers: patch.canAddMembers } : {}),
+    },
   });
+
   getHub(access.room.id).announceMembers();
+  void broadcastRoomUpsertToMembers(access.room, [targetUserId]);
+}
+
+export async function markRoomRead(roomId: Room, userId: string): Promise<string> {
+  const access = await requireRoomAccess(roomId, userId);
+  const now = new Date();
+  await prisma.roomMember.update({
+    where: { id: access.member.id },
+    data: { lastReadAt: now },
+  });
+  const iso = now.toISOString();
+  publishToUser(userId, { type: "inbox.room.read", roomId: access.room.id, lastReadAt: iso });
+  return iso;
+}
+
+export async function setRoomMute(
+  roomId: Room,
+  userId: string,
+  muted: boolean,
+  durationMinutes?: number | null,
+): Promise<{ muted: boolean; mutedUntil: string | null }> {
+  const access = await requireRoomAccess(roomId, userId);
+  const mutedUntilDate = !muted
+    ? null
+    : durationMinutes
+      ? new Date(Date.now() + durationMinutes * 60_000)
+      : FOREVER_MUTE_DATE;
+
+  await prisma.roomMember.update({
+    where: { id: access.member.id },
+    data: { mutedUntil: mutedUntilDate },
+  });
+
+  const mutedUntil = mutedUntilDate ? mutedUntilDate.toISOString() : null;
+  publishToUser(userId, { type: "inbox.room.muted", roomId: access.room.id, muted, mutedUntil });
+  return { muted, mutedUntil };
 }
 
 export async function listBannedMembers(roomId: Room, actorId: string): Promise<BannedMember[]> {
@@ -572,14 +861,27 @@ export async function unbanMember(roomId: Room, actorId: string, targetUserId: s
   await prisma.roomBan.deleteMany({ where: { roomId: access.room.id, userId: targetUserId } });
 }
 
-export async function leaveGroup(roomId: Room, userId: string): Promise<{ deletedRoom: boolean }> {
+export async function leaveGroup(
+  roomId: Room,
+  userId: string,
+  options: { deleteForEveryone?: boolean } = {},
+): Promise<{ deletedRoom: boolean }> {
   const access = await requireRoomAccess(roomId, userId);
   const { room, role } = access;
   if (room.kind !== "group") {
     throw new HttpError(400, "You can only leave groups");
   }
 
+  if (options.deleteForEveryone) {
+    if (role !== "owner") {
+      throw new HttpError(403, "Only the group owner can delete this group for everyone");
+    }
+    await deleteRoomPermanently(roomId, userId, "both");
+    return { deletedRoom: true };
+  }
+
   await prisma.roomMember.deleteMany({ where: { roomId: room.id, userId } });
+  publishToUser(userId, { type: "inbox.room.deleted", roomId: room.id });
 
   const remaining = await prisma.roomMember.findMany({
     where: { roomId: room.id },
@@ -587,7 +889,6 @@ export async function leaveGroup(roomId: Room, userId: string): Promise<{ delete
   });
 
   if (remaining.length === 0) {
-    // Last member left: delete group & reclaim all disk storage!
     getHub(room.id).closeAll({ type: "room.deleted", roomId: room.id });
     await prisma.room.delete({ where: { id: room.id } });
     await deleteRoomStorage(room.id, room.avatarPath);
@@ -597,36 +898,97 @@ export async function leaveGroup(roomId: Room, userId: string): Promise<{ delete
   if (role === "owner") {
     const successor = remaining.find((m) => m.role === "admin") ?? remaining[0];
     await prisma.$transaction([
-      prisma.roomMember.update({ where: { id: successor.id }, data: { role: "owner" } }),
+      prisma.roomMember.update({ where: { id: successor.id }, data: { role: "owner", canAddMembers: true } }),
       prisma.room.update({ where: { id: room.id }, data: { ownerId: successor.userId } }),
     ]);
+    void broadcastRoomUpsertToMembers(room, [successor.userId]);
   }
 
   getHub(room.id).announceMembers();
   return { deletedRoom: false };
 }
 
-/** Permanently deletes a group or DM (including ALL messages, reactions, uploaded files, and group photo). */
-export async function deleteRoomPermanently(roomId: Room, actorId: string): Promise<void> {
+/**
+ * Deletes a chat:
+ * - For DMs: scope="me" hides the chat and clears history only for the actor (reclaiming storage automatically if both delete);
+ *   scope="both" permanently deletes the DM, all messages, and disk files for both participants.
+ * - For groups: scope="both" (owner only) permanently deletes the group for everyone; scope="me" leaves the group.
+ * - For Saved Messages: clears all messages and uploaded files while keeping the Saved Messages shell.
+ */
+export async function deleteRoomPermanently(
+  roomId: Room,
+  actorId: string,
+  scope: "me" | "both" = "both",
+): Promise<{ scope: "me" | "both"; purged: boolean }> {
   const access = await requireRoomAccess(roomId, actorId);
   const { room, role } = access;
 
   if (room.kind === "lounge") {
     throw new HttpError(403, "The public Gosip Lounge cannot be deleted");
   }
-  if (room.kind === "group" && role !== "owner") {
-    throw new HttpError(403, "Only the group owner can delete this group");
-  }
+
   if (room.kind === "saved") {
-    // Clearing Saved Messages deletes all messages & files in Saved Messages, keeping the personal room shell
     await prisma.message.deleteMany({ where: { roomId: room.id } });
     await prisma.room.update({ where: { id: room.id }, data: { pinnedMessageId: null } });
     await deleteRoomStorage(room.id, null);
-    return;
+    return { scope: "me", purged: true };
   }
+
+  if (room.kind === "group") {
+    if (scope === "me") {
+      const { deletedRoom } = await leaveGroup(roomId, actorId);
+      return { scope: "me", purged: deletedRoom };
+    }
+    if (role !== "owner") {
+      throw new HttpError(403, "Only the group owner can delete this group for everyone");
+    }
+  }
+
+  if (room.kind === "dm" && scope === "me") {
+    const now = new Date();
+    await prisma.roomMember.update({
+      where: { id: access.member.id },
+      data: { hidden: true, clearedAt: now, lastReadAt: now },
+    });
+
+    getHub(room.id).disconnectUser(actorId, { type: "room.deleted", roomId: room.id });
+    publishToUser(actorId, { type: "inbox.room.deleted", roomId: room.id });
+
+    // If BOTH participants have now deleted the DM for themselves, purge the room and free disk storage!
+    const allMembers = await prisma.roomMember.findMany({ where: { roomId: room.id } });
+    const everyoneHidden = allMembers.length > 0 && allMembers.every((m) => m.hidden);
+    if (everyoneHidden) {
+      const latest = await prisma.message.findFirst({
+        where: { roomId: room.id },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { createdAt: true },
+      });
+      const allClearedLatest =
+        !latest || allMembers.every((m) => m.clearedAt && m.clearedAt >= latest.createdAt);
+      if (allClearedLatest) {
+        const avatar = room.avatarPath;
+        getHub(room.id).closeAll({ type: "room.deleted", roomId: room.id });
+        await prisma.room.delete({ where: { id: room.id } });
+        await deleteRoomStorage(room.id, avatar);
+        return { scope: "me", purged: true };
+      }
+    }
+
+    return { scope: "me", purged: false };
+  }
+
+  const members = await prisma.roomMember.findMany({
+    where: { roomId: room.id },
+    select: { userId: true },
+  });
 
   const avatar = room.avatarPath;
   getHub(room.id).closeAll({ type: "room.deleted", roomId: room.id });
   await prisma.room.delete({ where: { id: room.id } });
   await deleteRoomStorage(room.id, avatar);
+
+  for (const m of members) {
+    publishToUser(m.userId, { type: "inbox.room.deleted", roomId: room.id });
+  }
+  return { scope: "both", purged: true };
 }
