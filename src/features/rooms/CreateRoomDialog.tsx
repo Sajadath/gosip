@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
 import { Avatar } from "@/components/ui/Avatar";
+import { AvatarCropDialog } from "@/components/ui/AvatarCropDialog";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Spinner } from "@/components/ui/Spinner";
@@ -29,6 +30,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
   const [allowMemberAdd, setAllowMemberAdd] = useState(false);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const [memberQuery, setMemberQuery] = useState("");
   const [selectedUsers, setSelectedUsers] = useState<UserPublic[]>([]);
   const [pending, setPending] = useState(false);
@@ -51,6 +53,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
     setAvatarFile(null);
     setAvatarPreview(null);
+    setPendingCropFile(null);
   };
 
   const toggleUser = (candidate: UserPublic) => {
@@ -121,9 +124,7 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
             onChange={(e) => {
               const file = e.target.files?.[0];
               if (!file) return;
-              if (avatarPreview) URL.revokeObjectURL(avatarPreview);
-              setAvatarFile(file);
-              setAvatarPreview(URL.createObjectURL(file));
+              setPendingCropFile(file);
               e.target.value = "";
             }}
           />
@@ -297,6 +298,17 @@ export function CreateRoomDialog({ open, onOpenChange }: { open: boolean; onOpen
           </Button>
         </div>
       </form>
+      <AvatarCropDialog
+        file={pendingCropFile}
+        title="Crop group photo"
+        onCancel={() => setPendingCropFile(null)}
+        onConfirm={(cropped) => {
+          if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+          setAvatarFile(cropped);
+          setAvatarPreview(URL.createObjectURL(cropped));
+          setPendingCropFile(null);
+        }}
+      />
     </Dialog>
   );
 }

@@ -16,6 +16,8 @@ export interface IncomingNotification {
 }
 
 const STORAGE_KEY = "gosip:notifications:v1";
+const MAX_BANNERS = 8;
+const AUTO_DISMISS_MS = 5_500;
 
 interface SavedPrefs {
   soundEnabled: boolean;
@@ -53,10 +55,13 @@ function writePrefs(prefs: SavedPrefs) {
 interface NotificationState extends SavedPrefs {
   activeRoomId: Room | null;
   banners: IncomingNotification[];
+  paused: boolean;
 
   setActiveRoomId: (roomId: Room | null) => void;
+  setPaused: (paused: boolean) => void;
   pushBanner: (item: IncomingNotification) => void;
   dismissBanner: (id: string) => void;
+  dismissAllBanners: () => void;
   clearRoomBanners: (roomId: Room) => void;
   setSoundEnabled: (enabled: boolean) => void;
   setBannersEnabled: (enabled: boolean) => void;
@@ -66,12 +71,35 @@ interface NotificationState extends SavedPrefs {
 
 const timers = new Map<string, number>();
 
+function clearBannerTimer(id: string) {
+  const t = timers.get(id);
+  if (t !== undefined) {
+    window.clearTimeout(t);
+    timers.delete(id);
+  }
+}
+
+function clearAllTimers() {
+  for (const t of timers.values()) window.clearTimeout(t);
+  timers.clear();
+}
+
+function scheduleDismiss(id: string, delayMs: number, dismiss: (id: string) => void) {
+  clearBannerTimer(id);
+  const handle = window.setTimeout(() => {
+    timers.delete(id);
+    dismiss(id);
+  }, delayMs);
+  timers.set(id, handle);
+}
+
 export const useNotifications = create<NotificationState>((set, get) => ({
   soundEnabled: true,
   bannersEnabled: true,
   desktopEnabled: true,
   activeRoomId: null,
   banners: [],
+  paused: false,
 
   hydratePrefs: () => set(readPrefs()),
 
@@ -80,40 +108,50 @@ export const useNotifications = create<NotificationState>((set, get) => ({
     if (activeRoomId) get().clearRoomBanners(activeRoomId);
   },
 
+  setPaused: (paused) => {
+    if (get().paused === paused) return;
+    set({ paused });
+    if (paused) {
+      clearAllTimers();
+    } else {
+      const current = get().banners;
+      current.forEach((b, idx) => {
+        scheduleDismiss(b.id, AUTO_DISMISS_MS + idx * 350, get().dismissBanner);
+      });
+    }
+  },
+
   pushBanner: (item) => {
     set((state) => {
-      // Replace any older banner from the same room so notifications stay clean and uncluttered
-      const filtered = state.banners.filter((b) => b.roomId !== item.roomId && b.id !== item.id);
-      return { banners: [item, ...filtered].slice(0, 3) };
+      const filtered = state.banners.filter((b) => b.id !== item.id);
+      const next = [item, ...filtered];
+      const kept = next.slice(0, MAX_BANNERS);
+      for (const dropped of next.slice(MAX_BANNERS)) {
+        clearBannerTimer(dropped.id);
+      }
+      return { banners: kept };
     });
 
-    const existingTimer = timers.get(item.id);
-    if (existingTimer) window.clearTimeout(existingTimer);
-    const id = window.setTimeout(() => {
-      timers.delete(item.id);
-      get().dismissBanner(item.id);
-    }, 5_000);
-    timers.set(item.id, id);
+    if (!get().paused) {
+      scheduleDismiss(item.id, AUTO_DISMISS_MS, get().dismissBanner);
+    }
   },
 
   dismissBanner: (id) => {
-    const t = timers.get(id);
-    if (t) {
-      window.clearTimeout(t);
-      timers.delete(id);
-    }
+    clearBannerTimer(id);
     set((state) => ({ banners: state.banners.filter((b) => b.id !== id) }));
+  },
+
+  dismissAllBanners: () => {
+    clearAllTimers();
+    set({ banners: [], paused: false });
   },
 
   clearRoomBanners: (roomId) => {
     set((state) => ({
       banners: state.banners.filter((b) => {
         if (b.roomId !== roomId) return true;
-        const t = timers.get(b.id);
-        if (t) {
-          window.clearTimeout(t);
-          timers.delete(b.id);
-        }
+        clearBannerTimer(b.id);
         return false;
       }),
     }));

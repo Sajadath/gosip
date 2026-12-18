@@ -3,9 +3,9 @@ import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import type { AuthUser, SessionInfo, UserPublic } from "@/shared/chat";
+import type { AuthUser, ChatBgPreset, SessionInfo, UserPublic } from "@/shared/chat";
 import { createId } from "@/shared/id";
-import { avatarUrl } from "./config";
+import { avatarUrl, backgroundUrl } from "./config";
 import { ensureDbReady, prisma } from "./db";
 import { clientIp, HttpError } from "./http";
 
@@ -48,10 +48,29 @@ export function toPublicUser(user: Pick<User, "id" | "username" | "displayName" 
   };
 }
 
+const VALID_BG_PRESETS = new Set<ChatBgPreset>([
+  "default",
+  "aurora",
+  "ocean",
+  "sunset",
+  "emerald",
+  "obsidian",
+  "custom",
+]);
+
 export function toAuthUser(user: User): AuthUser {
+  const imageUrl = backgroundUrl(user.chatBgPath);
+  const rawPreset = (user.chatBgPreset ?? "default") as ChatBgPreset;
+  const normalizedPreset: ChatBgPreset = VALID_BG_PRESETS.has(rawPreset) ? rawPreset : "default";
   return {
     ...toPublicUser(user, true),
     createdAt: user.createdAt.toISOString(),
+    chatBackground: {
+      preset: normalizedPreset === "custom" && !imageUrl ? "default" : normalizedPreset,
+      imageUrl,
+      blur: Math.max(0, Math.min(20, user.chatBgBlur ?? 0)),
+      dim: Math.max(0, Math.min(80, user.chatBgDim ?? 25)),
+    },
   };
 }
 

@@ -81,8 +81,8 @@ export async function receiveAndSaveAvatar(request: Request, prefix: "u" | "g"):
     const { default: sharp } = await import("sharp");
     output = await sharp(rawBuffer, { animated: false })
       .rotate()
-      .resize(256, 256, { fit: "cover", position: "attention" })
-      .webp({ quality: 84 })
+      .resize(384, 384, { fit: "cover", position: "centre" })
+      .webp({ quality: 86 })
       .toBuffer();
   } catch {
     throw new HttpError(400, "Could not decode that image file");

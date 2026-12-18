@@ -18,9 +18,18 @@ interface RoomUiState {
   typing: Record<string, { name: string; activity: Activity; until: number }>;
   unread: number;
   atBottom: boolean;
+  /** Snapshot of the user's lastReadAt when entering the room (anchors the "Unread messages" divider). */
+  initialLastReadAt: string | null;
+  /** True once MessageList has completed initial positioning (at unread divider or bottom). */
+  listPositioned: boolean;
+  /** Ordered IDs of unseen messages that @mention the current user in this room. */
+  mentionIds: string[];
   highlightedId: string | null;
   pendingDelete: Message | null;
-  forwardMessage: Message | null;
+  pendingBatchDelete: Message[] | null;
+  forwardMessages: Message[];
+  /** Multi-select mode: selected message IDs. Non-empty = selection mode active. */
+  selectedIds: string[];
   roomAction: RoomActionPrompt | null;
   infoOpen: boolean;
   sidebarOpen: boolean;
@@ -37,10 +46,19 @@ interface RoomUiState {
   clearTyping: (clientId?: string) => void;
   pruneTyping: () => void;
   bumpUnread: () => void;
+  setUnread: (count: number) => void;
   setAtBottom: (atBottom: boolean) => void;
+  setListPositioned: (ready: boolean) => void;
+  addMention: (messageId: string) => void;
+  markMentionSeen: (messageId: string) => void;
   highlight: (id: string | null) => void;
   askDelete: (message: Message | null) => void;
-  openForward: (message: Message | null) => void;
+  askBatchDelete: (messages: Message[] | null) => void;
+  openForward: (messages: Message | Message[] | null) => void;
+  enterSelection: (messageId: string) => void;
+  toggleSelected: (messageId: string) => void;
+  removeFromSelection: (messageIds: string[]) => void;
+  clearSelection: () => void;
   askRoomAction: (action: RoomActionPrompt | null) => void;
   setInfoOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
@@ -60,14 +78,19 @@ const initial = {
   typing: {},
   unread: 0,
   atBottom: true,
-  highlightedId: null,
-  pendingDelete: null,
-  forwardMessage: null as Message | null,
+  initialLastReadAt: null as string | null,
+  listPositioned: false,
+  mentionIds: [] as string[],
+  highlightedId: null as string | null,
+  pendingDelete: null as Message | null,
+  pendingBatchDelete: null as Message[] | null,
+  forwardMessages: [] as Message[],
+  selectedIds: [] as string[],
   roomAction: null as RoomActionPrompt | null,
   infoOpen: false,
   sidebarOpen: false,
   profileUserId: null as string | null,
-  pickerFor: null,
+  pickerFor: null as Message | null,
 };
 
 export const useRoomUi = create<RoomUiState>((set, get) => ({
@@ -109,16 +132,64 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   },
 
   bumpUnread: () => set((state) => ({ unread: state.unread + 1 })),
-  setAtBottom: (atBottom) => set((state) => ({ atBottom, unread: atBottom ? 0 : state.unread })),
+  setUnread: (unread) => set({ unread }),
+  setAtBottom: (atBottom) =>
+    set((state) => ({
+      atBottom,
+      unread: atBottom && state.listPositioned ? 0 : state.unread,
+    })),
+  setListPositioned: (listPositioned) => set({ listPositioned }),
+
+  addMention: (messageId) =>
+    set((state) =>
+      state.mentionIds.includes(messageId) ? state : { mentionIds: [...state.mentionIds, messageId] },
+    ),
+  markMentionSeen: (messageId) =>
+    set((state) =>
+      state.mentionIds.includes(messageId)
+        ? { mentionIds: state.mentionIds.filter((id) => id !== messageId) }
+        : state,
+    ),
+
   highlight: (highlightedId) => set({ highlightedId }),
   askDelete: (pendingDelete) => set({ pendingDelete }),
-  openForward: (forwardMessage) => set({ forwardMessage }),
+  askBatchDelete: (pendingBatchDelete) => set({ pendingBatchDelete }),
+  openForward: (input) =>
+    set({
+      forwardMessages: !input ? [] : Array.isArray(input) ? input : [input],
+    }),
+  enterSelection: (messageId) => set({ selectedIds: [messageId] }),
+  toggleSelected: (messageId) =>
+    set((state) => ({
+      selectedIds: state.selectedIds.includes(messageId)
+        ? state.selectedIds.filter((id) => id !== messageId)
+        : [...state.selectedIds, messageId],
+    })),
+  removeFromSelection: (messageIds) =>
+    set((state) => {
+      if (state.selectedIds.length === 0) return state;
+      const drop = new Set(messageIds);
+      return { selectedIds: state.selectedIds.filter((id) => !drop.has(id)) };
+    }),
+  clearSelection: () => set({ selectedIds: [] }),
+
   askRoomAction: (roomAction) => set({ roomAction }),
   setInfoOpen: (infoOpen) => set({ infoOpen }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   openProfile: (profileUserId) => set({ profileUserId }),
   openPicker: (pickerFor) => set({ pickerFor }),
-  resetForRoom: (roomInfo) => set({ ...initial, roomInfo }),
+  resetForRoom: (roomInfo) => {
+    const hasUnread = (roomInfo.unreadCount ?? 0) > 0 && roomInfo.kind !== "saved" && !roomInfo.isDraft;
+    set({
+      ...initial,
+      roomInfo,
+      unread: hasUnread ? (roomInfo.unreadCount ?? 0) : 0,
+      atBottom: !hasUnread,
+      initialLastReadAt: hasUnread ? (roomInfo.myLastReadAt ?? "1970-01-01T00:00:00.000Z") : null,
+      listPositioned: false,
+      mentionIds: roomInfo.unreadMentionIds ?? [],
+    });
+  },
   reset: () => set(initial),
 }));
 

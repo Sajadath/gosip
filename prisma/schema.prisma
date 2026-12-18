@@ -13,6 +13,10 @@ model User {
   displayName  String
   bio          String   @default("")
   avatarPath   String?
+  chatBgPreset String?
+  chatBgPath   String?
+  chatBgBlur   Int      @default(0)
+  chatBgDim    Int      @default(25)
   passwordHash String
   createdAt    DateTime @default(now())
   lastSeenAt   DateTime @default(now())

@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { deleteAccountSchema, updateProfileSchema } from "@/shared/schemas";
 import { clearSessionCookie, getSession, requireAuth, toAuthUser, verifyPassword } from "@/server/auth";
 import { deleteAvatarFile } from "@/server/avatars";
+import { deleteBackgroundFile } from "@/server/backgrounds";
 import { prisma, reclaimDbSpace } from "@/server/db";
 import { clientIp, handler, HttpError, json, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -100,7 +101,7 @@ export const DELETE = handler(async (request: NextRequest) => {
 
   // Delete the user (cascades sessions, memberships, reactions, bans) and remove avatar
   await prisma.user.delete({ where: { id: user.id } });
-  await deleteAvatarFile(user.avatarPath);
+  await Promise.all([deleteAvatarFile(user.avatarPath), deleteBackgroundFile(user.chatBgPath)]);
   await reclaimDbSpace(true);
 
   for (const m of memberships) getHub(m.roomId).announceMembers();

@@ -26,15 +26,17 @@ export function ForwardDialog({ room }: { room: Room }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const coarsePointer = useCoarsePointer();
-  const message = useRoomUi((state) => state.forwardMessage);
+  const messages = useRoomUi((state) => state.forwardMessages);
   const openForward = useRoomUi((state) => state.openForward);
+  const clearSelection = useRoomUi((state) => state.clearSelection);
 
   const [query, setQuery] = useState("");
   const [comment, setComment] = useState("");
   const [selected, setSelected] = useState<SelectedTarget[]>([]);
   const [pending, setPending] = useState(false);
 
-  const open = !!message;
+  const open = messages.length > 0;
+  const single = messages.length === 1 ? messages[0] : null;
   const normalized = query.trim().toLowerCase();
 
   const roomsQuery = useQuery({
@@ -116,28 +118,44 @@ export function ForwardDialog({ room }: { room: Room }) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!message || selected.length === 0 || pending) return;
+    if (messages.length === 0 || selected.length === 0 || pending) return;
     setPending(true);
     try {
       const targetRoomIds = selected.filter((t) => t.kind === "room").map((t) => t.id);
       const targetUserIds = selected.filter((t) => t.kind === "user").map((t) => t.id);
-      const res = await chatApi.forward(room, message.id, {
-        targetRoomIds,
-        targetUserIds,
-        comment: comment.trim() || undefined,
-      });
+      if (single) {
+        const res = await chatApi.forward(room, single.id, {
+          targetRoomIds,
+          targetUserIds,
+          comment: comment.trim() || undefined,
+        });
+        sileo.success({
+          title:
+            res.forwardedCount === 1
+              ? `Forwarded to ${selected[0].label}`
+              : `Forwarded to ${res.forwardedCount} chats`,
+        });
+      } else {
+        const res = await chatApi.forwardBatch(room, {
+          messageIds: messages.map((m) => m.id),
+          targetRoomIds,
+          targetUserIds,
+          comment: comment.trim() || undefined,
+        });
+        sileo.success({
+          title:
+            res.forwardedRooms === 1
+              ? `Forwarded ${messages.length} messages to ${selected[0].label}`
+              : `Forwarded ${messages.length} messages to ${res.forwardedRooms} chats`,
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ROOMS_QUERY_KEY });
-      sileo.success({
-        title:
-          res.forwardedCount === 1
-            ? `Forwarded to ${selected[0].label}`
-            : `Forwarded to ${res.forwardedCount} chats`,
-      });
       reset();
       openForward(null);
+      clearSelection();
     } catch (err) {
       sileo.error({
-        title: "Couldn't forward message",
+        title: "Couldn't forward",
         description: err instanceof ApiError ? err.message : undefined,
       });
     } finally {
@@ -145,12 +163,12 @@ export function ForwardDialog({ room }: { room: Room }) {
     }
   };
 
-  const previewText = message
-    ? message.text ||
-      (message.attachment
-        ? `${KIND_LABEL[message.attachment.kind]} · ${message.attachment.fileName}`
+  const previewText = single
+    ? single.text ||
+      (single.attachment
+        ? `${KIND_LABEL[single.attachment.kind]} · ${single.attachment.fileName}`
         : "Message")
-    : "";
+    : `${messages.length} messages selected`;
 
   return (
     <Dialog
@@ -158,25 +176,28 @@ export function ForwardDialog({ room }: { room: Room }) {
       onOpenChange={(next) => !next && close()}
       title={
         <span className="flex items-center gap-2">
-          <Forward className="size-4 text-accent-text" aria-hidden="true" /> Forward message
+          <Forward className="size-4 text-accent-text" aria-hidden="true" />
+          {single ? "Forward message" : `Forward ${messages.length} messages`}
         </span>
       }
       description="Choose one or more chats, groups, or people."
       className="max-w-[440px]"
     >
-      {message && (
+      {open && (
         <form onSubmit={submit} className="space-y-3">
           {/* Source message snippet */}
           <div className="flex items-center gap-2.5 rounded-[16px] bg-input-pill px-3 py-2">
             <span className="w-[2.5px] self-stretch rounded-full bg-accent" aria-hidden="true" />
-            {message.attachment && (
+            {single?.attachment && (
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-subtle text-accent-text">
-                <KindIcon kind={message.attachment.kind} className="size-4" />
+                <KindIcon kind={single.attachment.kind} className="size-4" />
               </span>
             )}
             <div className="min-w-0 flex-1">
               <p className="truncate text-[11px] font-semibold text-accent-text">
-                {message.forwardedFrom?.name ?? message.sender.name}
+                {single
+                  ? (single.forwardedFrom?.name ?? single.sender.name)
+                  : [...new Set(messages.map((m) => m.sender.name))].slice(0, 3).join(", ")}
               </p>
               <p className="truncate text-xs text-muted" dir="auto">
                 <EmojiText text={previewText} emojiSize={14} />

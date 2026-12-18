@@ -20,8 +20,6 @@ RUN apk add --no-cache openssl
 ENV NODE_ENV=production
 ENV HOSTNAME="0.0.0.0"
 ENV PORT=3000
-ENV DATABASE_URL="file:/app/data/gosip.db"
-ENV GOSIP_DATA_DIR="/app/data"
 
 EXPOSE 3000
 
@@ -31,4 +29,4 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/package.json ./package.json
 
-CMD ["sh", "-c", "mkdir -p /app/data && npx prisma db push --skip-generate && npm start"]
+CMD ["sh", "-c", "DATA_DIR=\"${RAILWAY_VOLUME_MOUNT_PATH:-${GOSIP_DATA_DIR:-/app/data}}\"; export GOSIP_DATA_DIR=\"$DATA_DIR\"; export DATABASE_URL=\"${DATABASE_URL:-file:$DATA_DIR/gosip.db}\"; mkdir -p \"$DATA_DIR\"; if [ -n \"$RAILWAY_ENVIRONMENT\" ] && [ -z \"$RAILWAY_VOLUME_MOUNT_PATH\" ]; then echo '[gosip] WARNING: No Railway Volume mounted! Attach a persistent Volume at /app/data so database and uploads survive rebuilds.'; fi; npx prisma db push --skip-generate && exec npm start"]

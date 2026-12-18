@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { BUILTIN_ROOMS, PUBLIC_LOUNGE_ID } from "@/shared/chat";
 import { fileKind } from "@/shared/files";
-import { AVATARS_DIR, DATA_DIR, roomPaths } from "./config";
+import { AVATARS_DIR, BACKGROUNDS_DIR, DATA_DIR, roomPaths } from "./config";
 
 const globalForPrisma = globalThis as unknown as {
   __gosipPrisma?: PrismaClient;
@@ -119,6 +119,7 @@ async function importLegacyPublicMessages() {
 async function initializeDatabase() {
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.mkdir(AVATARS_DIR, { recursive: true });
+  await fs.mkdir(BACKGROUNDS_DIR, { recursive: true });
 
   await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
   await prisma.$queryRawUnsafe("PRAGMA foreign_keys = ON;");

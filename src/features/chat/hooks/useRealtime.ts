@@ -16,12 +16,19 @@ import { useUploads } from "../stores/uploads";
 import { selfDeletedRooms } from "../components/DeleteLeaveDialog";
 import { isDraftRoomId } from "./useMessages";
 
-/** Subscribes to the authenticated room SSE stream and coordinates read state, presence, typing, and live streams. */
+function textMentionsUser(text: string, username: string | undefined): boolean {
+  if (!text || !username) return false;
+  const escaped = username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)@${escaped}(?=\\b|\\s|$)`, "i").test(text);
+}
+
+/** Subscribes to the authenticated room SSE stream and coordinates read state, presence, typing, mentions, and live streams. */
 export function useRealtime(room: Room) {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { user } = useAuth();
   const userId = user?.id;
+  const myUsername = user?.username;
   const isDraft = isDraftRoomId(room);
 
   // Register this room as the active room for GlobalRealtimeBridge & Notifications
@@ -35,30 +42,42 @@ export function useRealtime(room: Room) {
   }, [room]);
 
   const atBottom = useRoomUi((state) => state.atBottom);
+  const listPositioned = useRoomUi((state) => state.listPositioned);
 
-  // Mark real rooms read on enter, when scrolling back to bottom, & whenever returning to the browser tab
+  // Only mark the room as read once the message list has positioned AND the user actually reached the bottom while visible.
   useEffect(() => {
-    if (!userId || isDraft) return;
+    if (!userId || isDraft || !listPositioned) return;
 
-    const markRead = () => {
-      if (document.hidden || !useRoomUi.getState().atBottom) return;
-      patchRoomInCache(queryClient, room, (r) => (r.unreadCount ? { ...r, unreadCount: 0 } : r));
+    const markReadIfSeen = () => {
+      const ui = useRoomUi.getState();
+      if (document.hidden || !ui.listPositioned || !ui.atBottom) return;
+      if (ui.unread > 0) ui.setUnread(0);
+      patchRoomInCache(queryClient, room, (r) =>
+        r.unreadCount ? { ...r, unreadCount: 0 } : r,
+      );
       void roomsApi.markRead(room);
     };
 
-    if (atBottom) markRead();
-    document.addEventListener("visibilitychange", markRead);
-    window.addEventListener("focus", markRead);
+    let timer: number | null = null;
+    if (atBottom) {
+      // Brief settle delay when entering with short unread messages so user sees unread state before syncing
+      timer = window.setTimeout(markReadIfSeen, 350);
+    }
+
+    document.addEventListener("visibilitychange", markReadIfSeen);
+    window.addEventListener("focus", markReadIfSeen);
     return () => {
-      document.removeEventListener("visibilitychange", markRead);
-      window.removeEventListener("focus", markRead);
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", markReadIfSeen);
+      window.removeEventListener("focus", markReadIfSeen);
     };
-  }, [room, userId, isDraft, atBottom, queryClient]);
+  }, [room, userId, isDraft, atBottom, listPositioned, queryClient]);
 
   useEffect(() => {
     if (!userId) return;
     if (isDraft) {
       useRoomUi.getState().setConnection("online");
+      useRoomUi.getState().setListPositioned(true);
       useStreamStore.getState().setRoom(room);
       return;
     }
@@ -94,6 +113,10 @@ export function useRealtime(room: Room) {
         case "ready":
           state.setMembers(data.members);
           state.setRoomInfo(data.room);
+          // Merge any unread mentions reported by server on connect
+          if (data.room.unreadMentionIds?.length) {
+            for (const mid of data.room.unreadMentionIds) state.addMention(mid);
+          }
           useStreamStore.getState().setPeerId(data.peerId);
           streamEngine.syncRoomStreams(room, data.streams);
           break;
@@ -142,9 +165,19 @@ export function useRealtime(room: Room) {
           useUploads.getState().remove(message.id);
           if (message.sender.id) state.clearTyping(message.sender.id);
           const mine = message.sender.id === userId;
-          if (!mine && !state.atBottom) state.bumpUnread();
-          if (!mine && state.atBottom && !document.hidden) {
-            void roomsApi.markRead(room);
+
+          if (!mine) {
+            if (!state.atBottom || !state.listPositioned) {
+              state.bumpUnread();
+            } else if (!document.hidden) {
+              void roomsApi.markRead(room);
+            }
+
+            // Track live @mention until the user genuinely sees the message on screen
+            const roomKind = state.roomInfo?.kind;
+            if ((roomKind === "group" || roomKind === "lounge") && textMentionsUser(message.text, myUsername)) {
+              state.addMention(message.id);
+            }
           }
 
           // Push Twitch/YouTube-style floating pop-up chat overlay when watching/hosting in fullscreen or chat-hidden mode
@@ -178,6 +211,8 @@ export function useRealtime(room: Room) {
           break;
         case "message.deleted":
           removeMessage(queryClient, room, data.id);
+          state.markMentionSeen(data.id);
+          state.removeFromSelection([data.id]);
           break;
         case "message.reactions": {
           const reactions = data.reactions.length > 0 ? data.reactions : undefined;
@@ -199,5 +234,5 @@ export function useRealtime(room: Room) {
       useStreamStore.getState().setPeerId(null);
       useStreamStore.getState().setStreams([]);
     };
-  }, [room, userId, isDraft, queryClient, router]);
+  }, [room, userId, myUsername, isDraft, queryClient, router]);
 }

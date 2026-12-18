@@ -2,6 +2,7 @@ import type {
   Activity,
   AuthUser,
   BannedMember,
+  ChatBgPreset,
   LiveStreamInfo,
   Member,
   Message,
@@ -154,6 +155,17 @@ export const authApi = {
   },
   removeAvatar() {
     return request<{ user: AuthUser }>("/api/auth/avatar", jsonRequest("DELETE"));
+  },
+  uploadBackground(file: File, onProgress?: (info: UploadProgress) => void) {
+    const form = new FormData();
+    form.append("file", file, file.name);
+    return uploadMultipart<{ user: AuthUser }>("/api/auth/background", form, onProgress);
+  },
+  updateBackground(payload: { preset?: ChatBgPreset; blur?: number; dim?: number; clearCustomImage?: boolean }) {
+    return request<{ user: AuthUser }>("/api/auth/background", jsonRequest("PATCH", payload));
+  },
+  resetBackground() {
+    return request<{ user: AuthUser }>("/api/auth/background", jsonRequest("DELETE"));
   },
   sessions() {
     return request<{ sessions: SessionInfo[] }>("/api/auth/sessions");
@@ -326,6 +338,23 @@ export const chatApi = {
     return request<{ forwardedCount: number; targetRooms: RoomInfo[] }>(
       `${base(room)}/messages/${encodeURIComponent(id)}/forward`,
       jsonRequest("POST", payload),
+    );
+  },
+
+  forwardBatch(
+    room: Room,
+    payload: { messageIds: string[]; targetRoomIds?: string[]; targetUserIds?: string[]; comment?: string },
+  ) {
+    return request<{ forwardedMessages: number; forwardedRooms: number; targetRooms: RoomInfo[] }>(
+      `${base(room)}/messages/forward`,
+      jsonRequest("POST", payload),
+    );
+  },
+
+  deleteBatch(room: Room, messageIds: string[]) {
+    return request<{ deletedIds: string[]; skippedCount: number }>(
+      `${base(room)}/messages/batch-delete`,
+      jsonRequest("POST", { messageIds }),
     );
   },
 

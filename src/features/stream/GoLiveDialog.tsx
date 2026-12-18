@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Camera, Info, Mic, MonitorUp, Video, Volume2 } from "lucide-react";
 import { motion } from "motion/react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Spinner } from "@/components/ui/Spinner";
@@ -36,9 +36,9 @@ export function GoLiveDialog({ room }: { room: Room }) {
   const [includeMic, setIncludeMic] = useState(false);
   const [starting, setStarting] = useState(false);
 
-  // Detect live browser capabilities on open (handles mobile vs desktop & HTTPS cleanly)
-  useEffect(() => {
-    if (!open) return;
+  const [prevOpen, setPrevOpen] = useState(false);
+  if (open && !prevOpen) {
+    setPrevOpen(true);
     const caps = getStreamCapabilities();
     setCapabilities(caps);
     const initialSource: StreamSource = caps.canShareScreen ? "screen" : "camera";
@@ -47,7 +47,9 @@ export function GoLiveDialog({ room }: { room: Room }) {
     if (!caps.canShareScreen) {
       setQuality("720p30");
     }
-  }, [open]);
+  } else if (!open && prevOpen) {
+    setPrevOpen(false);
+  }
 
   const handleSourceChange = (next: StreamSource) => {
     if (next === "screen" && !capabilities.canShareScreen) return;

@@ -3,7 +3,7 @@
 import { AlertCircle, Check, CheckCheck, Clock3, Forward, MoreHorizontal, Reply, SmilePlus } from "lucide-react";
 import { motion, useMotionValue, useTransform, type PanInfo } from "motion/react";
 import { HoverCard } from "radix-ui";
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { IconButton } from "@/components/ui/IconButton";
 import { StreamCard } from "@/features/stream/StreamCard";
@@ -51,6 +51,19 @@ export function DaySeparator({ date }: { date: string }) {
       <span className="tg-day-pill rounded-full px-3 py-1 text-[12.5px] font-medium shadow-sm">
         {formatDayLabel(date)}
       </span>
+    </div>
+  );
+}
+
+function UnreadMessagesDivider() {
+  return (
+    <div className="mx-auto my-2.5 flex w-full max-w-[740px] items-center gap-3 px-2" role="separator" aria-label="Unread messages">
+      <span className="h-px flex-1 bg-gradient-to-r from-transparent via-accent/45 to-accent/60" />
+      <span className="tg-glass inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11.5px] font-semibold text-accent-text shadow-sm">
+        <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+        Unread messages
+      </span>
+      <span className="h-px flex-1 bg-gradient-to-l from-transparent via-accent/45 to-accent/60" />
     </div>
   );
 }
@@ -152,12 +165,14 @@ function Meta({
   coarsePointer,
   overlay,
   bare,
+  glass,
 }: {
   message: Message;
   mine: boolean;
   coarsePointer: boolean;
   overlay?: boolean;
   bare?: boolean;
+  glass?: boolean;
 }) {
   const members = useRoomUi((state) => state.members);
   const roomKind = useRoomUi((state) => state.roomInfo?.kind);
@@ -178,14 +193,16 @@ function Meta({
           ? "rounded-full bg-black/50 px-2 py-1 text-white/95 backdrop-blur-sm"
           : bare
             ? "tg-day-pill rounded-full px-2 py-0.5"
-            : mine
-              ? "text-white/78"
-              : "text-subtle",
+            : glass
+              ? "text-muted"
+              : mine
+                ? "text-white/78"
+                : "text-subtle",
       )}
     >
       {message.editedAt && <span className="italic opacity-85">edited</span>}
       {formatTime(message.createdAt)}
-      {mine && <StatusIcon status={message.status} mine={mine && !bare && !overlay} seen={seen} />}
+      {mine && <StatusIcon status={message.status} mine={mine && !bare && !overlay && !glass} seen={seen} />}
     </span>
   );
 
@@ -255,6 +272,7 @@ interface MessageRowProps {
   message: Message;
   mine: boolean;
   showDay: boolean;
+  showUnreadDivider?: boolean;
   joinsPrevious: boolean;
   joinsNext: boolean;
   coarsePointer: boolean;
@@ -266,18 +284,71 @@ function MessageRowImpl({
   message,
   mine,
   showDay,
+  showUnreadDivider = false,
   joinsPrevious,
   joinsNext,
   coarsePointer,
   onJump,
 }: MessageRowProps) {
   const highlighted = useRoomUi((state) => state.highlightedId === message.id);
+  const selectionMode = useRoomUi((state) => state.selectedIds.length > 0);
+  const isSelected = useRoomUi((state) => state.selectedIds.includes(message.id));
+  const isUnseenMention = useRoomUi((state) => state.mentionIds.includes(message.id));
+
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  // Only observe visibility for unseen @mention messages — keeps the "@" jump button active until actually viewed!
+  useEffect(() => {
+    if (!isUnseenMention) return;
+    const el = rowRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+
+    let timer: number | null = null;
+    const markIfVisible = (intersecting: boolean) => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (intersecting && !document.hidden) {
+        timer = window.setTimeout(() => {
+          if (!document.hidden) {
+            useRoomUi.getState().markMentionSeen(message.id);
+          }
+        }, 550);
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) markIfVisible(entry.isIntersecting && entry.intersectionRatio >= 0.45);
+      },
+      { threshold: [0.45] },
+    );
+    observer.observe(el);
+
+    const onVisibility = () => {
+      if (document.hidden && timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [isUnseenMention, message.id]);
+
   const { attachment, replyTo, forwardedFrom, text, stream } = message;
   const visualMedia = attachment && (attachment.kind === "image" || attachment.kind === "video");
   const inlineMetaAttachment = !text && attachment && (attachment.kind === "audio" || attachment.kind === "file");
   const bare = !attachment && !stream && !replyTo && !forwardedFrom && isEmojiOnly(text);
-  const showName = !mine && !joinsPrevious;
-  const hasTail = !bare && !joinsNext;
+  const isStreamCard = Boolean(stream);
+  const showName = !mine && !joinsPrevious && !isStreamCard;
+  const hasTail = !bare && !isStreamCard && !joinsNext;
 
   const reply = () => useComposer.getState().setReplyTo(room, message);
   const openImage = () =>
@@ -307,17 +378,21 @@ function MessageRowImpl({
     (showName || replyTo || forwardedFrom) && "rounded-t-[8px]",
     text && "rounded-b-[8px]",
   );
-  const metaNode = <Meta message={message} mine={mine} coarsePointer={coarsePointer} />;
+  const metaNode = <Meta message={message} mine={mine} coarsePointer={coarsePointer} glass={isStreamCard} />;
 
   const bubble = (
     <div
       data-message-id={message.id}
       className={cn(
         "bubble-touch relative flex min-w-0 max-w-full flex-col text-[15px] leading-[1.4] transition-[opacity,box-shadow] duration-200",
-        !bare && corners,
-        !bare && "tg-bubble-shadow",
-        !bare && (mine ? "bg-bubble-mine text-bubble-mine-ink" : "bg-bubble-other text-ink"),
-        visualMedia && "p-1",
+        isStreamCard
+          ? "rounded-[22px]"
+          : cn(
+              !bare && corners,
+              !bare && "tg-bubble-shadow",
+              !bare && (mine ? "bg-bubble-mine text-bubble-mine-ink" : "bg-bubble-other text-ink"),
+              visualMedia && "p-1",
+            ),
         highlighted && "animate-highlight",
         message.status === "sending" && "animate-pop-in opacity-75",
       )}
@@ -416,7 +491,7 @@ function MessageRowImpl({
         <FileAttachment attachment={attachment} mine={mine} meta={inlineMetaAttachment ? metaNode : undefined} />
       )}
 
-      {stream && <StreamCard room={room} message={message} mine={mine} />}
+      {stream && <StreamCard room={room} message={message} mine={mine} meta={metaNode} />}
 
       {!stream && text ? (
         <p
@@ -433,9 +508,8 @@ function MessageRowImpl({
             <Meta message={message} mine={mine} coarsePointer={coarsePointer} bare={bare} />
           </span>
         </p>
-      ) : stream ? (
-        <span className="flex justify-end px-3 pb-1.5">{metaNode}</span>
       ) : (
+        !stream &&
         attachment &&
         attachment.kind === "video" && (
           <span className="flex justify-end px-2 pb-1 pt-1.5">{metaNode}</span>
@@ -444,82 +518,131 @@ function MessageRowImpl({
     </div>
   );
 
+  const selectable = !message.status;
+
   return (
-    <div className={cn("px-3 sm:px-4", joinsPrevious ? "pt-[3px]" : "pt-2")}>
+    <div
+      ref={rowRef}
+      onClick={
+        selectionMode && selectable
+          ? (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              useRoomUi.getState().toggleSelected(message.id);
+            }
+          : undefined
+      }
+      className={cn(
+        "px-3 transition-colors duration-150 sm:px-4",
+        joinsPrevious ? "pt-[3px]" : "pt-2",
+        selectionMode && selectable && "cursor-pointer select-none",
+        isSelected && "bg-accent/14",
+      )}
+    >
       {showDay && <DaySeparator date={message.createdAt} />}
-      <div
-        className={cn(
-          "group/row mx-auto flex w-full max-w-[740px] items-end gap-2.5",
-          mine ? "flex-row-reverse" : "flex-row",
-        )}
-      >
-        {!mine &&
-          (joinsNext ? (
-            <span className="w-8 shrink-0" aria-hidden="true" />
-          ) : message.sender.id ? (
-            <button
-              type="button"
-              onClick={() => useRoomUi.getState().openProfile(message.sender.id!)}
-              aria-label={`View ${message.sender.name}'s profile`}
-              className="shrink-0 rounded-full transition-transform duration-150 hover:scale-105 active:scale-95"
-            >
-              <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
-            </button>
-          ) : (
-            <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
-          ))}
-
-        <div className={cn("flex min-w-0 max-w-[min(82%,32rem)] flex-col", mine ? "items-end" : "items-start")}>
-          <SwipeToReply enabled={coarsePointer && !message.status} mine={mine} onReply={reply}>
-            <MessageContextMenu room={room} message={message}>
-              {bubble}
-            </MessageContextMenu>
-          </SwipeToReply>
-          <ReactionChips room={room} message={message} mine={mine} />
-        </div>
-
-        {!coarsePointer && (
-          <div
+      {showUnreadDivider && <UnreadMessagesDivider />}
+      <div className="mx-auto flex w-full max-w-[740px] items-center gap-2">
+        {selectionMode && (
+          <button
+            type="button"
+            disabled={!selectable}
+            aria-label={isSelected ? "Deselect message" : "Select message"}
+            aria-pressed={isSelected}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (selectable) useRoomUi.getState().toggleSelected(message.id);
+            }}
             className={cn(
-              "tg-glass mb-0.5 flex shrink-0 translate-y-0.5 scale-95 items-center gap-0.5 rounded-full p-0.5 opacity-0 transition-[opacity,transform] duration-200 ease-[var(--ease-out-expo)] group-focus-within/row:translate-y-0 group-focus-within/row:scale-100 group-focus-within/row:opacity-100 group-hover/row:translate-y-0 group-hover/row:scale-100 group-hover/row:opacity-100 has-[[data-state=open]]:translate-y-0 has-[[data-state=open]]:scale-100 has-[[data-state=open]]:opacity-100",
-              mine ? "flex-row-reverse" : "flex-row",
+              "flex size-5.5 shrink-0 items-center justify-center rounded-full border-2 transition-[background-color,border-color,transform] duration-150",
+              !selectable && "opacity-30",
+              isSelected
+                ? "scale-105 border-accent bg-accent text-accent-ink shadow-sm"
+                : "border-line-strong bg-surface/60 hover:border-accent/70",
             )}
           >
-            {!message.status && (
-              <>
-                <ReactionPopover
-                  room={room}
-                  message={message}
-                  align={mine ? "end" : "start"}
-                  trigger={
-                    <button type="button" aria-label="React" className={hoverActionClass}>
-                      <SmilePlus className="size-4" aria-hidden="true" />
-                    </button>
-                  }
-                />
-                <IconButton
-                  label="Reply"
-                  size="icon-sm"
-                  tooltipSide="top"
-                  onClick={reply}
-                  className="size-7 text-muted hover:text-ink"
-                >
-                  <Reply className={cn(mine && "-scale-x-100")} aria-hidden="true" />
-                </IconButton>
-              </>
-            )}
-            <MessageDropdownMenu
-              room={room}
-              message={message}
-              align={mine ? "end" : "start"}
-              trigger={
-                <button type="button" aria-label="More actions" className={hoverActionClass}>
-                  <MoreHorizontal className="size-4" aria-hidden="true" />
-                </button>
-              }
-            />
-          </div>
+            {isSelected && <Check className="size-3.5 stroke-[2.75]" aria-hidden="true" />}
+          </button>
         )}
+
+        <div
+          className={cn(
+            "group/row flex min-w-0 flex-1 items-end gap-2.5",
+            mine ? "flex-row-reverse" : "flex-row",
+            selectionMode && "pointer-events-none",
+          )}
+        >
+          {!mine &&
+            (joinsNext ? (
+              <span className="w-8 shrink-0" aria-hidden="true" />
+            ) : message.sender.id ? (
+              <button
+                type="button"
+                onClick={() => useRoomUi.getState().openProfile(message.sender.id!)}
+                aria-label={`View ${message.sender.name}'s profile`}
+                className="shrink-0 rounded-full transition-transform duration-150 hover:scale-105 active:scale-95"
+              >
+                <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
+              </button>
+            ) : (
+              <Avatar name={message.sender.name} src={message.sender.avatarUrl} className="size-8 text-[11px]" />
+            ))}
+
+          <div className={cn("flex min-w-0 max-w-[min(82%,32rem)] flex-col", mine ? "items-end" : "items-start")}>
+            <SwipeToReply enabled={coarsePointer && !message.status && !selectionMode} mine={mine} onReply={reply}>
+              {selectionMode ? (
+                bubble
+              ) : (
+                <MessageContextMenu room={room} message={message}>
+                  {bubble}
+                </MessageContextMenu>
+              )}
+            </SwipeToReply>
+            <ReactionChips room={room} message={message} mine={mine} />
+          </div>
+
+          {!coarsePointer && !selectionMode && (
+            <div
+              className={cn(
+                "tg-glass mb-0.5 flex shrink-0 translate-y-0.5 scale-95 items-center gap-0.5 rounded-full p-0.5 opacity-0 transition-[opacity,transform] duration-200 ease-[var(--ease-out-expo)] group-focus-within/row:translate-y-0 group-focus-within/row:scale-100 group-focus-within/row:opacity-100 group-hover/row:translate-y-0 group-hover/row:scale-100 group-hover/row:opacity-100 has-[[data-state=open]]:translate-y-0 has-[[data-state=open]]:scale-100 has-[[data-state=open]]:opacity-100",
+                mine ? "flex-row-reverse" : "flex-row",
+              )}
+            >
+              {!message.status && (
+                <>
+                  <ReactionPopover
+                    room={room}
+                    message={message}
+                    align={mine ? "end" : "start"}
+                    trigger={
+                      <button type="button" aria-label="React" className={hoverActionClass}>
+                        <SmilePlus className="size-4" aria-hidden="true" />
+                      </button>
+                    }
+                  />
+                  <IconButton
+                    label="Reply"
+                    size="icon-sm"
+                    tooltipSide="top"
+                    onClick={reply}
+                    className="size-7 text-muted hover:text-ink"
+                  >
+                    <Reply className={cn(mine && "-scale-x-100")} aria-hidden="true" />
+                  </IconButton>
+                </>
+              )}
+              <MessageDropdownMenu
+                room={room}
+                message={message}
+                align={mine ? "end" : "start"}
+                trigger={
+                  <button type="button" aria-label="More actions" className={hoverActionClass}>
+                    <MoreHorizontal className="size-4" aria-hidden="true" />
+                  </button>
+                }
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

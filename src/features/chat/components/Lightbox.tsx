@@ -2,7 +2,7 @@
 
 import { ArrowDownToLine, Maximize, Minus, Plus, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
 import { buttonClass } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
@@ -11,17 +11,42 @@ import { downloadUrl } from "../api";
 import { useLightbox } from "../stores/lightbox";
 
 const DRAG_THRESHOLD_PX = 6;
+const MAX_TAP_MS = 380;
+const MEDIA_HIT_PADDING_PX = 10;
 
 export function Lightbox() {
   const image = useLightbox((state) => state.image);
   const close = useLightbox((state) => state.close);
   const [scale, setScale] = useState(1);
 
-  // Track pointer gesture so ONLY an intentional tap/click strictly on the dark backdrop outside the image closes the lightbox.
-  const backdropPress = useRef<{ x: number; y: number; valid: boolean } | null>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const scaleRef = useRef(1);
 
-  const isInsideProtected = (target: EventTarget | null) =>
-    target instanceof Element && !!target.closest("[data-lightbox-media], [data-lightbox-ui]");
+  // Track pointer gesture so ONLY an intentional tap strictly on the dark backdrop outside the image closes the lightbox.
+  const backdropPress = useRef<{ x: number; y: number; time: number; valid: boolean } | null>(null);
+
+  useEffect(() => {
+    scaleRef.current = 1;
+    backdropPress.current = null;
+  }, [image?.src]);
+
+  const isInsideUi = (target: EventTarget | null) =>
+    target instanceof Element && !!target.closest("[data-lightbox-ui]");
+
+  // react-zoom-pan-pinch forces `pointer-events: none` on `<img>`, so event.target falls through to the wrapper.
+  // Checking the live transformed getBoundingClientRect() of the <img> guarantees clicking ANYWHERE on the image NEVER closes it.
+  const isPointInsideMedia = (clientX: number, clientY: number) => {
+    const img = imgRef.current;
+    if (!img) return true;
+    const rect = img.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return true;
+    return (
+      clientX >= rect.left - MEDIA_HIT_PADDING_PX &&
+      clientX <= rect.right + MEDIA_HIT_PADDING_PX &&
+      clientY >= rect.top - MEDIA_HIT_PADDING_PX &&
+      clientY <= rect.bottom + MEDIA_HIT_PADDING_PX
+    );
+  };
 
   return (
     <Dialog.Root
@@ -29,6 +54,7 @@ export function Lightbox() {
       onOpenChange={(open) => {
         if (!open) {
           setScale(1);
+          scaleRef.current = 1;
           close();
         }
       }}
@@ -37,17 +63,23 @@ export function Lightbox() {
         <Dialog.Overlay className="fixed inset-0 z-[120] bg-black/92 backdrop-blur-sm data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
         <Dialog.Content
           aria-describedby={undefined}
+          onInteractOutside={(event) => event.preventDefault()}
           className="fixed inset-0 z-[121] flex flex-col overscroll-contain text-white outline-none [color-scheme:dark] data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out"
         >
           {image && (
             <TransformWrapper
+              key={image.src}
               initialScale={1}
               minScale={1}
               maxScale={8}
               centerOnInit
               doubleClick={{ mode: "toggle", step: 2 }}
               wheel={{ step: 0.15 }}
-              onTransform={(_ref, state) => setScale(Math.round(state.scale * 100) / 100)}
+              onTransform={(_ref, state) => {
+                const rounded = Math.round(state.scale * 100) / 100;
+                scaleRef.current = rounded;
+                setScale(rounded);
+              }}
             >
               {({ zoomIn, zoomOut, resetTransform }) => (
                 <>
@@ -89,11 +121,22 @@ export function Lightbox() {
                   <div
                     className="absolute inset-0"
                     onPointerDown={(event) => {
-                      if (!event.isPrimary || event.button !== 0 || isInsideProtected(event.target)) {
+                      if (
+                        !event.isPrimary ||
+                        event.button !== 0 ||
+                        scaleRef.current > 1.01 ||
+                        isInsideUi(event.target) ||
+                        isPointInsideMedia(event.clientX, event.clientY)
+                      ) {
                         backdropPress.current = null;
                         return;
                       }
-                      backdropPress.current = { x: event.clientX, y: event.clientY, valid: true };
+                      backdropPress.current = {
+                        x: event.clientX,
+                        y: event.clientY,
+                        time: performance.now(),
+                        valid: true,
+                      };
                     }}
                     onPointerMove={(event) => {
                       const press = backdropPress.current;
@@ -112,18 +155,20 @@ export function Lightbox() {
                       const press = backdropPress.current;
                       backdropPress.current = null;
                       if (!press?.valid) return;
-                      if (isInsideProtected(event.target)) return;
+                      if (performance.now() - press.time > MAX_TAP_MS) return;
+                      if (scaleRef.current > 1.01) return;
+                      if (isInsideUi(event.target) || isPointInsideMedia(event.clientX, event.clientY)) return;
                       close();
                     }}
                   >
                     <TransformComponent wrapperClass="!size-full" contentClass="!size-full flex items-center justify-center">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
+                        ref={imgRef}
                         data-lightbox-media
                         src={image.src}
                         alt={image.fileName}
                         draggable={false}
-                        onClick={(event) => event.stopPropagation()}
                         className="max-h-[88dvh] max-w-[94vw] animate-pop-in cursor-grab select-none rounded-lg object-contain shadow-2xl active:cursor-grabbing"
                       />
                     </TransformComponent>

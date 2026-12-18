@@ -6,7 +6,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["music-metadata", "busboy", "@prisma/client", "prisma", "sharp"],
   images: {
-    localPatterns: [{ pathname: "/api/chat/**" }, { pathname: "/api/avatars/**" }],
+    localPatterns: [{ pathname: "/api/chat/**" }, { pathname: "/api/avatars/**" }, { pathname: "/api/backgrounds/**" }],
     formats: ["image/webp"],
   },
   async rewrites() {

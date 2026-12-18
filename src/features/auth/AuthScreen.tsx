@@ -149,19 +149,18 @@ export function AuthScreen({
                 Username
               </label>
               <div className="relative flex items-center">
-                <span className="pointer-events-none absolute left-3.5 text-sm font-medium text-subtle">@</span>
                 <input
                   id="auth-username"
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="sajad"
+                  placeholder="@yourID"
                   autoComplete="username"
                   autoCapitalize="none"
                   spellCheck={false}
-                  maxLength={LIMITS.maxUsernameLength}
+                  maxLength={LIMITS.maxUsernameLength + 1}
                   required
-                  className="h-11 w-full rounded-full bg-input-pill pl-8 pr-4 text-sm text-ink outline-none ring-1 ring-inset ring-line transition-shadow placeholder:text-subtle focus:ring-2 focus:ring-accent"
+                  className="h-11 w-full rounded-full bg-input-pill px-4 text-sm text-ink outline-none ring-1 ring-inset ring-line transition-shadow placeholder:text-subtle focus:ring-2 focus:ring-accent"
                 />
               </div>
             </div>

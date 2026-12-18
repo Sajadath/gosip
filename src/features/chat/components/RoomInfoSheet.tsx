@@ -47,6 +47,7 @@ import { Dialog, DropdownMenu } from "radix-ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
 import { Avatar } from "@/components/ui/Avatar";
+import { AvatarCropDialog } from "@/components/ui/AvatarCropDialog";
 import { Button } from "@/components/ui/Button";
 import { IconButton } from "@/components/ui/IconButton";
 import { Spinner } from "@/components/ui/Spinner";
@@ -56,7 +57,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatFullDateTime, formatRelative, formatTime } from "@/lib/format";
-import { SPRING_PANEL, SPRING_PILL, SPRING_SNAPPY, TRANSITION_COLLAPSE, TRANSITION_SIDEBAR } from "@/lib/motion";
+import { SPRING_PILL, SPRING_SNAPPY, TRANSITION_COLLAPSE, TRANSITION_SIDEBAR } from "@/lib/motion";
 import { LIMITS, type BannedMember, type Member, type Message, type RoomInfo } from "@/shared/chat";
 import { fileExtension, formatBytes, formatDuration } from "@/shared/files";
 import { ApiError, chatApi, downloadUrl, roomsApi, thumbnailUrl, usersApi } from "../api";
@@ -687,9 +688,9 @@ function MemberList({
 }
 
 const tabSlideVariants = {
-  enter: (direction: number) => ({ x: direction >= 0 ? 22 : -22, opacity: 0 }),
-  center: { x: 0, opacity: 1 },
-  exit: (direction: number) => ({ x: direction >= 0 ? -22 : 22, opacity: 0 }),
+  enter: (direction: number) => ({ x: direction >= 0 ? "100%" : "-100%", opacity: 0.5 }),
+  center: { x: "0%", opacity: 1 },
+  exit: (direction: number) => ({ x: direction >= 0 ? "-100%" : "100%", opacity: 0.5 }),
 };
 
 function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }) {
@@ -715,6 +716,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
   const [editAllowMemberAdd, setEditAllowMemberAdd] = useState(Boolean(room.allowMemberAdd));
   const [savingGroup, setSavingGroup] = useState(false);
   const [avatarProgress, setAvatarProgress] = useState<number | null>(null);
+  const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const groupFileRef = useRef<HTMLInputElement>(null);
 
   // Add member search state
@@ -1054,7 +1056,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
                     hidden
                     onChange={(e) => {
                       const file = e.target.files?.[0];
-                      if (file) void uploadGroupPhoto(file);
+                      if (file) setPendingCropFile(file);
                       e.target.value = "";
                     }}
                   />
@@ -1323,31 +1325,39 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
         </div>
       </div>
 
-      {/* Full-Height Inset Darker Rounded Card (#181818) */}
-      <div className="mx-2.5 mb-2 mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-input-pill">
-        <div className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5">
-          <AnimatePresence mode="popLayout" initial={false} custom={direction}>
-            <motion.div
-              key={tab}
-              custom={direction}
-              variants={tabSlideVariants}
-              initial="enter"
-              animate="center"
-              exit="exit"
-              transition={SPRING_PANEL}
-              className="min-h-full"
-            >
-              {tab === "members" && !isSaved && (
-                <MemberList room={room} banned={banned} onBannedChange={setBanned} />
-              )}
-              {tab === "media" && <MediaTab messages={messages} />}
-              {tab === "files" && <FilesTab messages={messages} />}
-              {tab === "voice" && <VoiceTab messages={messages} />}
-              {tab === "links" && <LinksTab messages={messages} />}
-            </motion.div>
-          </AnimatePresence>
-        </div>
+      {/* Full-Height Inset Darker Rounded Card (#181818) — isolated scrollport per tab prevents scrollbar flash */}
+      <div className="relative mx-2.5 mb-2 mt-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] bg-input-pill">
+        <AnimatePresence initial={false} custom={direction}>
+          <motion.div
+            key={tab}
+            custom={direction}
+            variants={tabSlideVariants}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain p-1.5"
+          >
+            {tab === "members" && !isSaved && (
+              <MemberList room={room} banned={banned} onBannedChange={setBanned} />
+            )}
+            {tab === "media" && <MediaTab messages={messages} />}
+            {tab === "files" && <FilesTab messages={messages} />}
+            {tab === "voice" && <VoiceTab messages={messages} />}
+            {tab === "links" && <LinksTab messages={messages} />}
+          </motion.div>
+        </AnimatePresence>
       </div>
+
+      <AvatarCropDialog
+        file={pendingCropFile}
+        title="Crop group photo"
+        onCancel={() => setPendingCropFile(null)}
+        onConfirm={async (cropped) => {
+          setPendingCropFile(null);
+          await uploadGroupPhoto(cropped);
+        }}
+      />
 
       {/* Compact Room Management Footer (Leave / Delete / Clear) */}
       {room.kind !== "lounge" && (

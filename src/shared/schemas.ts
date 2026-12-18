@@ -204,6 +204,39 @@ export const forwardMessageSchema = z
     "Select at least one chat or person to forward to",
   );
 
+export const batchForwardSchema = z
+  .object({
+    messageIds: z.array(idSchema).min(1, "Select at least one message").max(50),
+    targetRoomIds: z.array(z.string().min(1).max(80)).max(20).optional().default([]),
+    targetUserIds: z.array(idSchema).max(20).optional().default([]),
+    comment: z.string().max(LIMITS.maxTextLength).optional().default(""),
+  })
+  .refine(
+    (value) => value.targetRoomIds.length + value.targetUserIds.length > 0,
+    "Select at least one chat or person to forward to",
+  );
+
+export const batchDeleteMessagesSchema = z.object({
+  messageIds: z.array(idSchema).min(1, "Select at least one message").max(100),
+});
+
+export const chatBgPresetSchema = z.enum([
+  "default",
+  "aurora",
+  "ocean",
+  "sunset",
+  "emerald",
+  "obsidian",
+  "custom",
+]);
+
+export const updateChatBackgroundSchema = z.object({
+  preset: chatBgPresetSchema.optional(),
+  blur: z.number().int().min(0).max(20).optional(),
+  dim: z.number().int().min(0).max(80).optional(),
+  clearCustomImage: z.boolean().optional(),
+});
+
 export const kickMemberSchema = z.object({
   ban: z.boolean().optional().default(false),
   reason: z.string().trim().max(160).optional().default(""),

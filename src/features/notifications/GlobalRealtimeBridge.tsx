@@ -160,10 +160,13 @@ export function GlobalRealtimeBridge() {
             const isMine = message.sender.id === userId;
             const isViewingThisRoom = activeRoomId === roomId && !document.hidden;
 
+            const isViewingAtBottom = isViewingThisRoom && roomUi.atBottom && roomUi.listPositioned;
+
             // 1. Update rooms list cache immediately (live sidebar preview, order, unread badge, new DMs!)
             upsertRoomInCache(queryClient, {
               ...room,
-              unreadCount: isViewingThisRoom ? 0 : room.unreadCount,
+              unreadCount: isViewingAtBottom ? 0 : room.unreadCount,
+              unreadMentionIds: isViewingAtBottom ? [] : room.unreadMentionIds,
             });
 
             // 2. If this room's messages cache is warm, fold the message straight in for zero-latency switching
@@ -184,8 +187,8 @@ export function GlobalRealtimeBridge() {
               return;
             }
 
-            // 4. Mark read on server if actively viewing this room at bottom
-            if (isViewingThisRoom && !isMine && roomUi.atBottom) {
+            // 4. Mark read on server ONLY if actively viewing this room at bottom after positioning
+            if (isViewingAtBottom && !isMine) {
               void roomsApi.markRead(roomId);
             }
 
@@ -301,7 +304,12 @@ export function GlobalRealtimeBridge() {
           }
 
           case "inbox.room.read": {
-            patchRoomInCache(queryClient, data.roomId, (r) => ({ ...r, unreadCount: 0 }));
+            patchRoomInCache(queryClient, data.roomId, (r) => ({
+              ...r,
+              unreadCount: 0,
+              unreadMentionIds: [],
+              myLastReadAt: data.lastReadAt,
+            }));
             break;
           }
 

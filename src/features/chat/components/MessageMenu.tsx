@@ -5,6 +5,7 @@ import {
   ArrowDownToLine,
   Check,
   CheckCheck,
+  CheckSquare,
   ChevronDown,
   Copy,
   Forward,
@@ -97,7 +98,15 @@ export function useMessageMenuActions(room: Room, message: Message): MenuAction[
       key: "forward",
       label: "Forward",
       icon: <Forward aria-hidden="true" />,
-      onSelect: () => useRoomUi.getState().openForward(message),
+      onSelect: () => useRoomUi.getState().openForward([message]),
+    });
+  }
+  if (delivered) {
+    actions.push({
+      key: "select",
+      label: "Select",
+      icon: <CheckSquare aria-hidden="true" />,
+      onSelect: () => useRoomUi.getState().enterSelection(message.id),
     });
   }
   if (delivered && isMine && message.text && !message.stream) {

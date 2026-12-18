@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { sileo } from "sileo";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { Spinner } from "@/components/ui/Spinner";
@@ -89,8 +89,27 @@ export function MessageList({
   const { messages, isPending, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useMessages(room);
   const { user } = useAuth();
   const coarsePointer = useCoarsePointer();
+  const initialLastReadAt = useRoomUi((state) => state.initialLastReadAt);
   const virtuoso = useRef<VirtuosoHandle>(null);
-  const atBottomRef = useRef(true);
+  const hasInitialUnread = (roomInfo.unreadCount ?? 0) > 0 && roomInfo.kind !== "saved" && !roomInfo.isDraft;
+  const atBottomRef = useRef(!hasInitialUnread);
+
+  // Determine the unread cutoff snapshot so the "Unread messages" divider stays anchored cleanly for this visit
+  const effectiveCutoff =
+    initialLastReadAt ?? (hasInitialUnread ? (roomInfo.myLastReadAt ?? "1970-01-01T00:00:00.000Z") : null);
+
+  const firstUnreadIndex = useMemo(() => {
+    if (!effectiveCutoff || messages.length === 0 || roomInfo.kind === "saved") return -1;
+    const cutoffMs = Date.parse(effectiveCutoff);
+    if (Number.isNaN(cutoffMs)) return -1;
+    return messages.findIndex((m) => {
+      if (user && m.sender.id === user.id) return false;
+      const msgMs = Date.parse(m.createdAt);
+      return !Number.isNaN(msgMs) && msgMs > cutoffMs;
+    });
+  }, [effectiveCutoff, messages, roomInfo.kind, user]);
+
+  const firstUnreadId = firstUnreadIndex !== -1 ? messages[firstUnreadIndex]?.id ?? null : null;
 
   // Virtuoso keeps the scroll position stable on prepend when firstItemIndex drops by the
   // number of items added above. Track that via the index of a fixed anchor message.
@@ -109,6 +128,27 @@ export function MessageList({
     }
   }
   const firstItemIndex = START_INDEX - offset;
+
+  // Signal to useRealtime once Virtuoso has mounted and positioned at the last seen message (or bottom)
+  useEffect(() => {
+    if (isPending) return;
+    if (messages.length === 0) {
+      atBottomRef.current = true;
+      useRoomUi.getState().setAtBottom(true);
+      useRoomUi.getState().setListPositioned(true);
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        useRoomUi.getState().setListPositioned(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+    };
+  }, [isPending, messages.length]);
 
   const scrollToBottom = (behavior: "smooth" | "auto" = "smooth") => {
     virtuoso.current?.scrollToIndex({ index: "LAST", align: "end", behavior });
@@ -147,7 +187,9 @@ export function MessageList({
   useImperativeHandle(ref, () => ({ scrollToBottom, jumpTo }));
 
   useEffect(() => {
-    if (atBottomRef.current) virtuoso.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" });
+    if (atBottomRef.current && useRoomUi.getState().listPositioned) {
+      virtuoso.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" });
+    }
   }, [bottomInset]);
 
   if (isPending) {
@@ -171,6 +213,11 @@ export function MessageList({
     return !!user && message.sender.id === user.id;
   };
 
+  const initialTopMostItemIndex =
+    firstUnreadIndex !== -1
+      ? { index: firstUnreadIndex, align: "start" as const, offset: -(Math.max(topInset, 64) + 18) }
+      : { index: Math.max(messages.length - 1, 0), align: "end" as const };
+
   return (
     <div className="relative min-h-0 flex-1">
       {messages.length === 0 && (
@@ -191,7 +238,7 @@ export function MessageList({
           reachedStart: !hasNextPage && messages.length > 0,
         }}
         firstItemIndex={firstItemIndex}
-        initialTopMostItemIndex={{ index: Math.max(messages.length - 1, 0), align: "end" }}
+        initialTopMostItemIndex={initialTopMostItemIndex}
         alignToBottom
         computeItemKey={(_, message) => message.id}
         increaseViewportBy={{ top: 800, bottom: 400 }}
@@ -210,13 +257,15 @@ export function MessageList({
           const previous = messages[position - 1];
           const next = messages[position + 1];
           const showDay = !previous || dayKey(previous.createdAt) !== dayKey(message.createdAt);
+          const showUnreadDivider = firstUnreadId === message.id;
           return (
             <MessageRow
               room={room}
               message={message}
               mine={isMine(message)}
               showDay={showDay}
-              joinsPrevious={!showDay && joins(previous, message)}
+              showUnreadDivider={showUnreadDivider}
+              joinsPrevious={!showDay && !showUnreadDivider && joins(previous, message)}
               joinsNext={joins(message, next)}
               coarsePointer={coarsePointer}
               onJump={jumpTo}

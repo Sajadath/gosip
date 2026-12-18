@@ -551,3 +551,186 @@ export async function forwardMessage(
 
   return { forwardedCount, targetRooms: [...targetMap.values()] };
 }
+
+/**
+ * Forwards multiple selected messages in chronological order to one or more rooms/users.
+ */
+export async function forwardMessagesBatch(
+  sourceRoomId: Room,
+  messageIds: string[],
+  user: User,
+  input: { targetRoomIds: string[]; targetUserIds: string[]; comment?: string },
+): Promise<{ forwardedMessages: number; forwardedRooms: number; targetRooms: RoomInfo[] }> {
+  const sourceAccess = await requireRoomAccess(sourceRoomId, user.id);
+  const uniqueIds = [...new Set(messageIds)];
+
+  const sources = await prisma.message.findMany({
+    where: {
+      id: { in: uniqueIds },
+      roomId: sourceAccess.room.id,
+      ...(sourceAccess.member.clearedAt ? { createdAt: { gt: sourceAccess.member.clearedAt } } : {}),
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    include: { sender: { select: { id: true, displayName: true } } },
+  });
+
+  const forwardable = sources.filter((m) => m.attachmentKind !== "stream");
+  if (forwardable.length === 0) {
+    throw new HttpError(400, "No forwardable messages selected");
+  }
+
+  const targetMap = new Map<string, RoomInfo>();
+  for (const rawRoomId of input.targetRoomIds) {
+    const destAccess = await requireRoomAccess(rawRoomId, user.id);
+    targetMap.set(destAccess.room.id, destAccess.info);
+  }
+  for (const targetUserId of input.targetUserIds) {
+    const dmInfo = await getOrCreateDm(user.id, targetUserId);
+    targetMap.set(dmInfo.id, dmInfo);
+  }
+  if (targetMap.size === 0) {
+    throw new HttpError(400, "No valid destinations selected");
+  }
+
+  const commentText = input.comment?.trim() ?? "";
+  let forwardedMessages = 0;
+
+  for (const [destRoomId] of targetMap) {
+    for (const source of forwardable) {
+      const forwardedFrom = {
+        id: source.forwardedFromId ?? source.sender?.id ?? source.senderId ?? null,
+        name: source.forwardedFromName ?? source.sender?.displayName ?? source.senderName ?? "Unknown",
+      };
+
+      let attachment: CreateAttachmentData | undefined;
+      if (source.attachmentDiskName) {
+        const sourceUploadPath = path.join(
+          roomPaths(sourceAccess.room.id).uploadsDir,
+          path.basename(source.attachmentDiskName),
+        );
+        const ext = path.extname(source.attachmentDiskName);
+        const newDiskName = `${createId(18)}${ext}`;
+        const destDir = roomPaths(destRoomId).uploadsDir;
+        await fs.mkdir(destDir, { recursive: true });
+        const destPath = path.join(destDir, newDiskName);
+        try {
+          await fs.copyFile(sourceUploadPath, destPath);
+          attachment = {
+            diskName: newDiskName,
+            originalName: source.attachmentOriginalName || newDiskName,
+            kind:
+              (source.attachmentKind as AttachmentKind | null) ??
+              (source.attachmentVoice
+                ? "audio"
+                : fileKind(source.attachmentOriginalName || newDiskName, source.attachmentMime ?? undefined)),
+            size: source.attachmentSize ?? 0,
+            mime: source.attachmentMime ?? undefined,
+            width: source.attachmentWidth ?? undefined,
+            height: source.attachmentHeight ?? undefined,
+            duration: source.attachmentDuration ?? undefined,
+            placeholder: source.attachmentPlaceholder ?? undefined,
+            voice: source.attachmentVoice,
+            waveform: parseWaveform(source.attachmentWaveform),
+          };
+        } catch {
+          if (!source.text) continue;
+        }
+      }
+
+      await createMessage(destRoomId, user, {
+        text: source.text,
+        attachment,
+        forwardedFrom,
+      });
+      forwardedMessages += 1;
+    }
+
+    if (commentText) {
+      await createMessage(destRoomId, user, { text: commentText });
+    }
+  }
+
+  return {
+    forwardedMessages,
+    forwardedRooms: targetMap.size,
+    targetRooms: [...targetMap.values()],
+  };
+}
+
+/**
+ * Deletes multiple selected messages that the user has permission to delete,
+ * removing attached files on disk and syncing live to all room members.
+ */
+export async function deleteMessagesBatch(
+  room: Room,
+  messageIds: string[],
+  user: User,
+  role: MemberRole,
+): Promise<{ deletedIds: string[]; skippedCount: number }> {
+  await ensureDbReady();
+  const uniqueIds = [...new Set(messageIds)];
+  const existing = await prisma.message.findMany({
+    where: { id: { in: uniqueIds }, roomId: room },
+  });
+
+  const isStaff = role === "owner" || role === "admin";
+  const permitted = existing.filter((m) => isStaff || m.senderId === user.id);
+  const skippedCount = uniqueIds.length - permitted.length;
+
+  if (permitted.length === 0) {
+    throw new HttpError(403, "You don't have permission to delete the selected messages");
+  }
+
+  const deletedIds = permitted.map((m) => m.id);
+  await prisma.message.deleteMany({ where: { id: { in: deletedIds }, roomId: room } });
+
+  const roomRecord = await prisma.room.findUnique({ where: { id: room } });
+  if (roomRecord?.pinnedMessageId && deletedIds.includes(roomRecord.pinnedMessageId)) {
+    const updatedRoom = await prisma.room.update({
+      where: { id: room },
+      data: { pinnedMessageId: null },
+    });
+    const info = await buildRoomInfo(updatedRoom, user.id);
+    getHub(room).publish({ type: "room.updated", room: info });
+  }
+
+  await Promise.all(
+    permitted
+      .filter((m) => m.attachmentDiskName)
+      .map((m) => deleteUploadFile(room, m.attachmentDiskName!)),
+  );
+  await reclaimDbSpace(false);
+
+  const hub = getHub(room);
+  for (const id of deletedIds) {
+    hub.publish({ type: "message.deleted", id });
+  }
+
+  void (async () => {
+    try {
+      const [members, latest] = await Promise.all([
+        prisma.roomMember.findMany({ where: { roomId: room }, select: { userId: true } }),
+        prisma.message.findFirst({
+          where: { roomId: room },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true, senderName: true, text: true, createdAt: true, attachmentKind: true, attachmentVoice: true },
+        }),
+      ]);
+      const lastMessage = toLastPreview(latest);
+      for (const { userId } of members) {
+        for (const id of deletedIds) {
+          publishToUser(userId, {
+            type: "inbox.message.deleted",
+            roomId: room,
+            messageId: id,
+            lastMessage,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  })();
+
+  return { deletedIds, skippedCount };
+}

@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  AtSign,
   Bell,
   BellOff,
   Bookmark,
@@ -10,6 +11,7 @@ import {
   Download,
   Hash,
   Home,
+  Image as ImageIcon,
   Lock,
   LogOut,
   Menu,
@@ -36,7 +38,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Spinner } from "@/components/ui/Spinner";
 import { Tip } from "@/components/ui/Tip";
 import { menuContentClass, menuDangerItemClass, menuItemClass, menuSeparatorClass } from "@/components/ui/menu";
-import { SettingsDialog } from "@/features/auth/SettingsDialog";
+import { SettingsDialog, type SettingsTab } from "@/features/auth/SettingsDialog";
 import { useAuth } from "@/features/auth/store";
 import { useInstallPrompt } from "@/features/pwa/store";
 import { CreateRoomDialog } from "@/features/rooms/CreateRoomDialog";
@@ -56,9 +58,18 @@ import {
 } from "@/shared/chat";
 import { ApiError, authApi, extractPasswordPreview, roomsApi, usersApi } from "../api";
 import { patchRoomInCache } from "../cache";
+import { useLightbox } from "../stores/lightbox";
 import { useRoomUi } from "../stores/room";
 
 type FolderTab = "all" | "direct" | "groups";
+
+const FOLDER_ORDER: FolderTab[] = ["all", "direct", "groups"];
+
+const folderCarouselVariants = {
+  enter: (direction: number) => ({ x: direction >= 0 ? "100%" : "-100%", opacity: 0.65 }),
+  center: { x: "0%", opacity: 1 },
+  exit: (direction: number) => ({ x: direction >= 0 ? "-100%" : "100%", opacity: 0.65 }),
+};
 
 const THEME_OPTIONS: { value: ThemePreference; label: string; icon: typeof Sun }[] = [
   { value: "system", label: "Auto", icon: Monitor },
@@ -233,17 +244,27 @@ function SidebarRoomItem({
           >
             <EmojiText text={formatPreview(room)} emojiSize={15} />
           </span>
-          {unread > 0 && (
-            <span
-              aria-label={`${unread} unread messages`}
-              className={cn(
-                "inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums leading-none",
-                room.muted ? "bg-raised text-muted ring-1 ring-inset ring-line" : "bg-accent text-accent-ink",
-              )}
-            >
-              {unread > 99 ? "99+" : unread}
-            </span>
-          )}
+          <span className="flex shrink-0 items-center gap-1">
+            {!active && (room.unreadMentionIds?.length ?? 0) > 0 && (
+              <span
+                aria-label={`${room.unreadMentionIds!.length} unread mentions`}
+                className="inline-flex size-[19px] shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink"
+              >
+                <AtSign className="size-3" aria-hidden="true" />
+              </span>
+            )}
+            {unread > 0 && (
+              <span
+                aria-label={`${unread} unread messages`}
+                className={cn(
+                  "inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums leading-none",
+                  room.muted ? "bg-raised text-muted ring-1 ring-inset ring-line" : "bg-accent text-accent-ink",
+                )}
+              >
+                {unread > 99 ? "99+" : unread}
+              </span>
+            )}
+          </span>
         </span>
       </span>
     </Link>
@@ -349,6 +370,7 @@ function SidebarRoomItem({
 
 function SidebarMenu({
   onOpenSettings,
+  onOpenBackground,
   onOpenNotifications,
   onCreateGroup,
   onNewDm,
@@ -356,6 +378,7 @@ function SidebarMenu({
   onNavigate,
 }: {
   onOpenSettings: () => void;
+  onOpenBackground: () => void;
   onOpenNotifications: () => void;
   onCreateGroup: () => void;
   onNewDm: () => void;
@@ -390,15 +413,31 @@ function SidebarMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content className={cn(menuContentClass, "w-64")} align="start" sideOffset={8} collisionPadding={12}>
-          <div className="flex items-center gap-3 px-2.5 py-2">
-            <Avatar name={user?.displayName || "?"} src={user?.avatarUrl} className="size-10" />
+          <DropdownMenu.Item
+            onSelect={() => {
+              if (user?.avatarUrl) {
+                useLightbox.getState().open({
+                  src: user.avatarUrl,
+                  fileName: `${user.username}.webp`,
+                  sender: user.displayName,
+                });
+              } else {
+                onOpenSettings();
+              }
+            }}
+            className="flex cursor-pointer items-center gap-3 rounded-[14px] px-2.5 py-2 outline-none transition-colors hover:bg-raised focus:bg-raised"
+          >
+            <Avatar name={user?.displayName || "?"} src={user?.avatarUrl} className="size-10 shrink-0" />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-ink" dir="auto">
                 {user?.displayName || "Account"}
               </p>
-              <p className="truncate text-xs text-subtle">@{user?.username}</p>
+              <p className="truncate text-xs text-subtle">
+                @{user?.username}
+                {user?.avatarUrl ? " · View photo" : ""}
+              </p>
             </div>
-          </div>
+          </DropdownMenu.Item>
           <DropdownMenu.Separator className={menuSeparatorClass} />
 
           <DropdownMenu.Item className={menuItemClass} onSelect={onOpenSaved}>
@@ -409,6 +448,9 @@ function SidebarMenu({
           </DropdownMenu.Item>
           <DropdownMenu.Item className={menuItemClass} onSelect={onNewDm}>
             <MessageSquarePlus aria-hidden="true" /> New message
+          </DropdownMenu.Item>
+          <DropdownMenu.Item className={menuItemClass} onSelect={onOpenBackground}>
+            <ImageIcon aria-hidden="true" /> Chat background
           </DropdownMenu.Item>
           <DropdownMenu.Item className={menuItemClass} onSelect={onOpenNotifications}>
             <Bell aria-hidden="true" /> Notifications &amp; alerts
@@ -485,13 +527,22 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [query, setQuery] = useState("");
-  const [folder, setFolder] = useState<FolderTab>("all");
+  const [{ folder, direction }, setFolderState] = useState<{ folder: FolderTab; direction: number }>({
+    folder: "all",
+    direction: 1,
+  });
   const [joining, setJoining] = useState(false);
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [creatingDm, setCreatingDm] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<"profile" | "notifications">("profile");
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [passwordPrompt, setPasswordPrompt] = useState<{ code: string; preview: RoomJoinPreview } | null>(null);
+
+  const selectFolder = (next: FolderTab) => {
+    if (next === folder) return;
+    const dir = FOLDER_ORDER.indexOf(next) > FOLDER_ORDER.indexOf(folder) ? 1 : -1;
+    setFolderState({ folder: next, direction: dir });
+  };
 
   const roomsQuery = useQuery({
     queryKey: ["rooms"],
@@ -602,6 +653,10 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
             setSettingsTab("profile");
             setSettingsOpen(true);
           }}
+          onOpenBackground={() => {
+            setSettingsTab("background");
+            setSettingsOpen(true);
+          }}
           onOpenNotifications={() => {
             setSettingsTab("notifications");
             setSettingsOpen(true);
@@ -657,7 +712,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
               type="button"
               role="tab"
               aria-selected={selected}
-              onClick={() => setFolder(tab.id)}
+              onClick={() => selectFolder(tab.id)}
               className={cn(
                 "relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors duration-150",
                 selected ? "text-accent-text" : "text-muted hover:bg-raised/70 hover:text-ink",
@@ -688,74 +743,88 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
         })}
       </div>
 
-      {/* Chat list */}
-      <nav aria-label="Chats" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 pb-20">
-        {parsedCode && (
-          <button
-            type="button"
-            onClick={() => void joinByCode()}
-            disabled={joining}
-            className="mb-1.5 flex w-full items-center gap-3 rounded-[14px] bg-accent-subtle px-2.5 py-2 text-left transition-colors hover:bg-accent/25"
+      {/* Directional Carousel Chat List */}
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <AnimatePresence initial={false} custom={direction}>
+          <motion.nav
+            key={folder}
+            custom={direction}
+            variants={folderCarouselVariants}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+            aria-label="Chats"
+            className="absolute inset-0 overflow-y-auto overflow-x-hidden overscroll-contain p-2 pb-20"
           >
-            <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink">
-              {joining ? <Spinner className="size-4" /> : <ArrowRight className="size-5" aria-hidden="true" />}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-accent-text">Join private room via invite</span>
-              <span className="block truncate font-mono text-xs text-muted" translate="no">
-                {parsedCode}
-              </span>
-            </span>
-          </button>
-        )}
+            {parsedCode && (
+              <button
+                type="button"
+                onClick={() => void joinByCode()}
+                disabled={joining}
+                className="mb-1.5 flex w-full items-center gap-3 rounded-[14px] bg-accent-subtle px-2.5 py-2 text-left transition-colors hover:bg-accent/25"
+              >
+                <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink">
+                  {joining ? <Spinner className="size-4" /> : <ArrowRight className="size-5" aria-hidden="true" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-accent-text">Join private room via invite</span>
+                  <span className="block truncate font-mono text-xs text-muted" translate="no">
+                    {parsedCode}
+                  </span>
+                </span>
+              </button>
+            )}
 
-        <ul className="space-y-0.5">
-          <AnimatePresence initial={false}>
-            {visibleRooms.map((room) => (
-              <SidebarRoomItem
-                key={room.id}
-                room={room}
-                active={currentRoom.id === room.id}
-                onClose={onClose}
-              />
-            ))}
-          </AnimatePresence>
-        </ul>
-
-        {/* Live @username Global Search Section when searching */}
-        {normalizedQuery.length >= 2 && searchPeople.length > 0 && (
-          <div className="mt-3 border-t border-line pt-2.5">
-            <p className="px-2.5 pb-1 text-[11px] font-semibold text-subtle">People on Gosip</p>
             <ul className="space-y-0.5">
-              {searchPeople.map((person) => (
-                <li key={person.id}>
-                  <button
-                    type="button"
-                    onClick={() => void openDmWith(person)}
-                    className="flex w-full items-center gap-3 rounded-[14px] px-2.5 py-2 text-left transition-colors hover:bg-raised"
-                  >
-                    <Avatar name={person.displayName} src={person.avatarUrl} className="size-10" />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold text-ink" dir="auto">
-                        {person.displayName}
-                      </span>
-                      <span className="block truncate text-xs text-accent-text">@{person.username}</span>
-                    </span>
-                  </button>
-                </li>
-              ))}
+              <AnimatePresence initial={false}>
+                {visibleRooms.map((room) => (
+                  <SidebarRoomItem
+                    key={room.id}
+                    room={room}
+                    active={currentRoom.id === room.id}
+                    onClose={onClose}
+                  />
+                ))}
+              </AnimatePresence>
             </ul>
-          </div>
-        )}
 
-        {visibleRooms.length === 0 && searchPeople.length === 0 && !parsedCode && (
-          <p className="px-4 py-8 text-center text-xs leading-relaxed text-subtle">
-            {normalizedQuery
-              ? "No chats or users found. Paste a 12-character invite code to join a room."
-              : "No chats here yet. Tap the pencil button below to start one."}
-          </p>
-        )}
-      </nav>
+            {/* Live @username Global Search Section when searching */}
+            {normalizedQuery.length >= 2 && searchPeople.length > 0 && (
+              <div className="mt-3 border-t border-line pt-2.5">
+                <p className="px-2.5 pb-1 text-[11px] font-semibold text-subtle">People on Gosip</p>
+                <ul className="space-y-0.5">
+                  {searchPeople.map((person) => (
+                    <li key={person.id}>
+                      <button
+                        type="button"
+                        onClick={() => void openDmWith(person)}
+                        className="flex w-full items-center gap-3 rounded-[14px] px-2.5 py-2 text-left transition-colors hover:bg-raised"
+                      >
+                        <Avatar name={person.displayName} src={person.avatarUrl} className="size-10" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-ink" dir="auto">
+                            {person.displayName}
+                          </span>
+                          <span className="block truncate text-xs text-accent-text">@{person.username}</span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {visibleRooms.length === 0 && searchPeople.length === 0 && !parsedCode && (
+              <p className="px-4 py-8 text-center text-xs leading-relaxed text-subtle">
+                {normalizedQuery
+                  ? "No chats or users found. Paste a 12-character invite code to join a room."
+                  : "No chats here yet. Tap the pencil button below to start one."}
+              </p>
+            )}
+          </motion.nav>
+        </AnimatePresence>
+      </div>
 
       {/* Circular Violet Pencil FAB -> Telegram New Chat Menu */}
       <div className="pointer-events-none absolute bottom-3.5 right-3.5">

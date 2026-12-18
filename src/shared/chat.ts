@@ -14,8 +14,25 @@ export interface UserPublic {
   online?: boolean;
 }
 
+export type ChatBgPreset =
+  | "default"
+  | "aurora"
+  | "ocean"
+  | "sunset"
+  | "emerald"
+  | "obsidian"
+  | "custom";
+
+export interface ChatBackground {
+  preset: ChatBgPreset;
+  imageUrl: string | null;
+  blur: number;
+  dim: number;
+}
+
 export interface AuthUser extends UserPublic {
   createdAt: string;
+  chatBackground: ChatBackground;
 }
 
 export interface SessionInfo {
@@ -65,6 +82,10 @@ export interface RoomInfo {
   muted?: boolean;
   mutedUntil?: string | null;
   unreadCount?: number;
+  /** Viewer's last read timestamp for this room (used to position unread divider & mentions). */
+  myLastReadAt?: string | null;
+  /** Ordered IDs of unread messages that explicitly @mention the current user. */
+  unreadMentionIds?: string[];
   /** Client-only flag for an unsent DM that has not been persisted in the database yet. */
   isDraft?: boolean;
   /** Peer user id when isDraft is true. */
@@ -122,6 +143,7 @@ export function roomHref(roomId: string) {
 export const LIMITS = {
   maxUploadBytes: 500 * 1024 * 1024,
   maxAvatarBytes: 5 * 1024 * 1024,
+  maxBackgroundBytes: 10 * 1024 * 1024,
   maxTextLength: 10_000,
   maxNameLength: 32,
   maxUsernameLength: 24,

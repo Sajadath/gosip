@@ -121,11 +121,14 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
   const muted = Boolean(mutedUntil);
 
   let unreadCount = 0;
-  if (membership && kind !== "saved" && lastMsg) {
-    const effectiveReadAt =
-      membership.clearedAt && membership.clearedAt > membership.lastReadAt
-        ? membership.clearedAt
-        : membership.lastReadAt;
+  let unreadMentionIds: string[] = [];
+  const effectiveReadAt = membership
+    ? membership.clearedAt && membership.clearedAt > membership.lastReadAt
+      ? membership.clearedAt
+      : membership.lastReadAt
+    : null;
+
+  if (membership && effectiveReadAt && kind !== "saved" && lastMsg) {
     if (lastMsg.createdAt > effectiveReadAt) {
       unreadCount = await prisma.message.count({
         where: {
@@ -134,6 +137,30 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
           OR: [{ senderId: null }, { senderId: { not: viewerId } }],
         },
       });
+
+      // Collect unread messages that explicitly @mention the viewer (groups & lounge)
+      if (unreadCount > 0 && (kind === "group" || kind === "lounge")) {
+        const viewer = await prisma.user.findUnique({
+          where: { id: viewerId },
+          select: { username: true },
+        });
+        if (viewer?.username) {
+          const candidates = await prisma.message.findMany({
+            where: {
+              roomId: room.id,
+              createdAt: { gt: effectiveReadAt },
+              OR: [{ senderId: null }, { senderId: { not: viewerId } }],
+              text: { contains: `@${viewer.username}` },
+            },
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+            select: { id: true, text: true },
+            take: 100,
+          });
+          const escaped = viewer.username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const pattern = new RegExp(`(?:^|\\s)@${escaped}(?=\\b|\\s|$)`, "i");
+          unreadMentionIds = candidates.filter((c) => pattern.test(c.text)).map((c) => c.id);
+        }
+      }
     }
   }
 
@@ -162,6 +189,8 @@ export async function buildRoomInfo(room: PrismaRoom, viewerId: string): Promise
     muted,
     mutedUntil,
     unreadCount,
+    myLastReadAt: effectiveReadAt ? effectiveReadAt.toISOString() : null,
+    unreadMentionIds,
     createdAt: room.createdAt.toISOString(),
     updatedAt: room.updatedAt.toISOString(),
     createdBy: owner ? { id: owner.id, name: owner.displayName } : null,
