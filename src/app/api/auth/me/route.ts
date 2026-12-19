@@ -1,14 +1,11 @@
 import type { NextRequest } from "next/server";
 import { deleteAccountSchema, updateProfileSchema } from "@/shared/schemas";
 import { clearSessionCookie, getSession, requireAuth, toAuthUser, verifyPassword } from "@/server/auth";
-import { deleteAvatarFile } from "@/server/avatars";
-import { deleteBackgroundFile } from "@/server/backgrounds";
-import { prisma, reclaimDbSpace } from "@/server/db";
+import { prisma } from "@/server/db";
 import { clientIp, handler, HttpError, json, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { getHub } from "@/server/realtime";
-import { savedRoomId } from "@/server/rooms";
-import { deleteMessagesStorage, deleteRoomStorage } from "@/server/storage-cleanup";
+import { permanentlyDeleteUser } from "@/server/users";
 
 export const dynamic = "force-dynamic";
 
@@ -58,53 +55,7 @@ export const DELETE = handler(async (request: NextRequest) => {
   const valid = await verifyPassword(password, user.passwordHash);
   if (!valid) throw new HttpError(401, "Incorrect password");
 
-  const savedId = savedRoomId(user.id);
-  const [memberships, ownedMessages] = await Promise.all([
-    prisma.roomMember.findMany({ where: { userId: user.id }, include: { room: true } }),
-    prisma.message.findMany({
-      where: { senderId: user.id, attachmentDiskName: { not: null } },
-      select: { roomId: true, attachmentDiskName: true },
-    }),
-  ]);
-
-  // Transfer ownership of any groups the user owns, or delete empty groups
-  for (const m of memberships) {
-    if (m.room.kind === "group" && m.role === "owner") {
-      const nextOwner = await prisma.roomMember.findFirst({
-        where: { roomId: m.roomId, userId: { not: user.id } },
-        orderBy: [{ role: "asc" }, { joinedAt: "asc" }],
-      });
-      if (nextOwner) {
-        await prisma.$transaction([
-          prisma.roomMember.update({ where: { id: nextOwner.id }, data: { role: "owner" } }),
-          prisma.room.update({ where: { id: m.roomId }, data: { ownerId: nextOwner.userId } }),
-        ]);
-      } else {
-        getHub(m.roomId).closeAll({ type: "room.deleted", roomId: m.roomId });
-        await prisma.room.delete({ where: { id: m.roomId } });
-        await deleteRoomStorage(m.roomId, m.room.avatarPath);
-      }
-    }
-  }
-
-  // Delete Saved Messages room and all its files
-  const savedRoom = await prisma.room.findUnique({ where: { id: savedId } });
-  if (savedRoom) {
-    getHub(savedId).closeAll({ type: "room.deleted", roomId: savedId });
-    await prisma.room.delete({ where: { id: savedId } });
-    await deleteRoomStorage(savedId, savedRoom.avatarPath);
-  }
-
-  // Delete attachments on the user's messages & remove user messages
-  await prisma.message.deleteMany({ where: { senderId: user.id } });
-  await deleteMessagesStorage(ownedMessages);
-
-  // Delete the user (cascades sessions, memberships, reactions, bans) and remove avatar
-  await prisma.user.delete({ where: { id: user.id } });
-  await Promise.all([deleteAvatarFile(user.avatarPath), deleteBackgroundFile(user.chatBgPath)]);
-  await reclaimDbSpace(true);
-
-  for (const m of memberships) getHub(m.roomId).announceMembers();
+  await permanentlyDeleteUser(user.id);
 
   const response = json({ ok: true });
   clearSessionCookie(response, request);

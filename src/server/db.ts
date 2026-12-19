@@ -140,6 +140,18 @@ async function initializeDatabase() {
 
   await importLegacyPublicMessages();
 
+  // Optional: sync GOSIP_ADMIN_USERNAMES env var if explicitly configured.
+  const envAdmins = (process.env.GOSIP_ADMIN_USERNAMES ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase().replace(/^@+/, ""))
+    .filter(Boolean);
+  if (envAdmins.length > 0) {
+    await prisma.user.updateMany({
+      where: { username: { in: envAdmins } },
+      data: { isAdmin: true },
+    });
+  }
+
   // Silent server-side housekeeping: prune expired sessions, orphaned files, and compact freed pages.
   const runHousekeeping = async () => {
     try {

@@ -23,6 +23,12 @@ export const POST = handler(async (request: NextRequest) => {
   }
 
   const passwordHash = await hashPassword(input.password);
+  const envAdmins = (process.env.GOSIP_ADMIN_USERNAMES ?? "")
+    .split(",")
+    .map((s) => s.trim().toLowerCase().replace(/^@+/, ""))
+    .filter(Boolean);
+  const shouldBeAdmin = envAdmins.includes(input.username);
+
   const user = await prisma.user.create({
     data: {
       id: createId(16),
@@ -30,6 +36,7 @@ export const POST = handler(async (request: NextRequest) => {
       displayName: input.displayName,
       bio: input.bio,
       passwordHash,
+      isAdmin: shouldBeAdmin,
     },
   });
 

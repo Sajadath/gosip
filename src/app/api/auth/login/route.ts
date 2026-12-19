@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { loginSchema } from "@/shared/schemas";
-import { createSession, setSessionCookie, toAuthUser, verifyPassword } from "@/server/auth";
+import { assertUserCanAccess, createSession, setSessionCookie, toAuthUser, verifyPassword } from "@/server/auth";
 import { ensureDbReady, prisma } from "@/server/db";
 import { clientIp, handler, HttpError, json, readJson } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -24,14 +24,16 @@ export const POST = handler(async (request: NextRequest) => {
     throw new HttpError(401, "Invalid username or password");
   }
 
+  const activeUser = await assertUserCanAccess(user);
+
   await Promise.all([
-    prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } }),
-    ensureSavedRoom(user.id),
-    ensureLoungeMembership(user.id),
+    prisma.user.update({ where: { id: activeUser.id }, data: { lastSeenAt: new Date() } }),
+    ensureSavedRoom(activeUser.id),
+    ensureLoungeMembership(activeUser.id),
   ]);
 
-  const { rawToken, expiresAt } = await createSession(user.id, request);
-  const response = json({ user: toAuthUser(user) });
+  const { rawToken, expiresAt } = await createSession(activeUser.id, request);
+  const response = json({ user: toAuthUser(activeUser) });
   setSessionCookie(response, rawToken, expiresAt, request);
   return response;
 });

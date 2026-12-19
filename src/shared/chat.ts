@@ -30,9 +30,66 @@ export interface ChatBackground {
   dim: number;
 }
 
+export type AccountStatus = "active" | "suspended" | "banned";
+
 export interface AuthUser extends UserPublic {
   createdAt: string;
+  isAdmin: boolean;
+  status: AccountStatus;
   chatBackground: ChatBackground;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  displayName: string;
+  bio: string;
+  avatarUrl: string | null;
+  isAdmin: boolean;
+  status: AccountStatus;
+  suspendedUntil: string | null;
+  moderationReason: string;
+  moderatedAt: string | null;
+  createdAt: string;
+  lastSeenAt: string;
+  online: boolean;
+  chatBackground: ChatBackground;
+  counts: {
+    messages: number;
+    rooms: number;
+    sessions: number;
+  };
+}
+
+export interface AdminUserMembership {
+  roomId: string;
+  title: string;
+  kind: RoomKind;
+  role: MemberRole;
+  joinedAt: string;
+}
+
+export interface AdminUserDetail extends AdminUserSummary {
+  sessions: SessionInfo[];
+  memberships: AdminUserMembership[];
+  counts: {
+    messages: number;
+    rooms: number;
+    sessions: number;
+    reactions: number;
+    bansReceived: number;
+  };
+}
+
+export interface AdminOverviewStats {
+  totalUsers: number;
+  activeUsers: number;
+  onlineUsers: number;
+  suspendedUsers: number;
+  bannedUsers: number;
+  adminUsers: number;
+  totalMessages: number;
+  totalRooms: number;
 }
 
 export interface SessionInfo {

@@ -1,11 +1,12 @@
 "use client";
 
-import { ImageOff, RotateCw } from "lucide-react";
-import { useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import type { Attachment } from "@/shared/chat";
-import { fileExtension } from "@/shared/files";
+import { fileExtension, formatBytes } from "@/shared/files";
 import { cn } from "@/lib/cn";
 import { thumbnailUrl } from "../../api";
+import { useMediaLoader } from "../../stores/mediaLoader";
+import { MediaDownloadButton } from "./MediaDownloadButton";
 
 const MAX_WIDTH = 340;
 const MAX_HEIGHT = 420;
@@ -27,75 +28,116 @@ export function ImageAttachment({
   onOpen: () => void;
   className?: string;
 }) {
-  const [loaded, setLoaded] = useState(false);
-  const [useOriginal, setUseOriginal] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-
   const { ratio, width } = mediaBoxSize(attachment.width, attachment.height);
+  const isLocalBlob = attachment.url.startsWith("blob:") || attachment.url.startsWith("data:");
   const ext = fileExtension(attachment.fileName);
-  const directOnly = ext === "svg" || ext === "gif";
-  const baseSrc = directOnly || useOriginal ? attachment.url : thumbnailUrl(attachment.url, 680);
-  const src = retryKey > 0 ? `${baseSrc}${baseSrc.includes("?") ? "&" : "?"}r=${retryKey}` : baseSrc;
+  const directOnly = isLocalBlob || ext === "svg" || ext === "gif";
+  const primarySrc = directOnly ? attachment.url : thumbnailUrl(attachment.url, 680);
+
+  const entry = useMediaLoader((state) => state.entries[primarySrc]);
+  const status = isLocalBlob ? "loaded" : (entry?.status ?? "idle");
+  const resolvedSrc = isLocalBlob ? attachment.url : entry?.objectUrl ?? null;
+  const loaded = status === "loaded" && !!resolvedSrc;
+  const loading = status === "loading";
+
+  const handleClick = (event: React.MouseEvent) => {
+    event.stopPropagation();
+    if (loaded) {
+      onOpen();
+      return;
+    }
+    if (loading) {
+      useMediaLoader.getState().cancel(primarySrc);
+      return;
+    }
+    void useMediaLoader.getState().start(primarySrc, primarySrc, {
+      expectedSize: attachment.size,
+      fallbackUrl: attachment.url,
+    });
+  };
+
+  const progressLabel = loading
+    ? entry && entry.total > 0
+      ? `${formatBytes(entry.loaded)} / ${formatBytes(entry.total)}`
+      : entry && entry.loaded > 0
+        ? formatBytes(entry.loaded)
+        : "Loading…"
+    : status === "error"
+      ? "Tap to retry"
+      : attachment.size
+        ? formatBytes(attachment.size)
+        : "Photo";
 
   return (
     <button
       type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        if (failed) {
-          setFailed(false);
-          setLoaded(false);
-          setRetryKey((k) => k + 1);
-          return;
-        }
-        onOpen();
-      }}
-      aria-label={failed ? `Retry loading ${attachment.fileName}` : `Open ${attachment.fileName}`}
-      className={cn("group/image relative block overflow-hidden bg-raised", className)}
+      onClick={handleClick}
+      aria-label={
+        loaded
+          ? `Open ${attachment.fileName}`
+          : loading
+            ? `Cancel loading ${attachment.fileName}`
+            : `Load ${attachment.fileName}`
+      }
+      className={cn("group/media relative block overflow-hidden bg-raised", className)}
       style={{ width, maxWidth: "100%", aspectRatio: ratio }}
     >
-      {/* Smooth LQIP blur placeholder underneath while thumbnail decodes */}
-      {attachment.placeholder && !loaded && !failed && (
+      {/* Inline zero-network LQIP blur placeholder */}
+      {attachment.placeholder ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={attachment.placeholder}
           alt=""
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 size-full scale-105 object-cover blur-md"
-        />
-      )}
-      {!loaded && !attachment.placeholder && !failed && <span className="skeleton absolute inset-0" />}
-
-      {failed ? (
-        <span className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-raised/90 px-3 text-center text-muted">
-          <ImageOff className="size-5 opacity-75" aria-hidden="true" />
-          <span className="inline-flex items-center gap-1 text-xs font-medium">
-            <RotateCw className="size-3" aria-hidden="true" /> Tap to reload
-          </span>
-        </span>
-      ) : (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={src}
-          alt={attachment.fileName}
-          loading="lazy"
-          decoding="async"
-          draggable={false}
-          onLoad={() => setLoaded(true)}
-          onError={() => {
-            if (!directOnly && !useOriginal) {
-              setUseOriginal(true);
-            } else {
-              setFailed(true);
-            }
-          }}
           className={cn(
-            "absolute inset-0 size-full object-cover transition-[opacity,transform] duration-300 ease-out group-hover/image:scale-[1.015]",
-            loaded ? "opacity-100" : "opacity-0",
+            "pointer-events-none absolute inset-0 size-full scale-110 object-cover blur-lg transition-opacity duration-300",
+            loaded ? "opacity-0" : "opacity-100",
           )}
         />
+      ) : (
+        !loaded && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-700/80 via-indigo-900/70 to-slate-900/90"
+          />
+        )
       )}
+
+      {/* Loaded image from cached blob URL */}
+      {loaded && resolvedSrc && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={resolvedSrc}
+          alt={attachment.fileName}
+          decoding="async"
+          draggable={false}
+          className="absolute inset-0 size-full object-cover animate-fade-in transition-transform duration-300 ease-out group-hover/media:scale-[1.015]"
+        />
+      )}
+
+      {/* On-demand Telegram-style circular loader overlay */}
+      <AnimatePresence>
+        {!loaded && (
+          <motion.span
+            key="overlay"
+            initial={{ opacity: 0, scale: 0.92 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.85 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+            className="absolute inset-0 flex items-center justify-center bg-black/15"
+          >
+            <MediaDownloadButton
+              status={status}
+              progress={entry?.progress ?? null}
+              size="lg"
+              tone="overlay"
+            />
+            <span className="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white backdrop-blur-[4px]">
+              {progressLabel}
+            </span>
+          </motion.span>
+        )}
+      </AnimatePresence>
     </button>
   );
 }

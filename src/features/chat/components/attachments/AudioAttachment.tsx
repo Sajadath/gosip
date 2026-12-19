@@ -10,6 +10,8 @@ import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/lib/cn";
 import { SPRING_BOUNCY, SPRING_SNAPPY } from "@/lib/motion";
 import { useAudio, type Track } from "../../stores/audio";
+import { useMediaLoader } from "../../stores/mediaLoader";
+import { MediaDownloadButton } from "./MediaDownloadButton";
 import { Waveform } from "./Waveform";
 
 export function AudioAttachment({
@@ -34,16 +36,40 @@ export function AudioAttachment({
   const duration = (Number.isFinite(liveDuration) && liveDuration) || attachment.duration || 0;
   const voice = !!attachment.voice;
 
-  const track: Track = {
+  const isLocalBlob = attachment.url.startsWith("blob:") || attachment.url.startsWith("data:");
+  const mediaKey = attachment.url;
+  const entry = useMediaLoader((state) => state.entries[mediaKey]);
+  const status = isLocalBlob ? "loaded" : (entry?.status ?? "idle");
+  const resolvedSrc = isLocalBlob ? attachment.url : entry?.objectUrl ?? null;
+  const loaded = status === "loaded" && !!resolvedSrc;
+  const loading = status === "loading";
+
+  const makeTrack = (src: string): Track => ({
     id: messageId,
-    src: attachment.url,
+    src,
     title: voice ? `Voice message from ${sender}` : attachment.fileName,
     artist: sender,
     size: attachment.size,
     duration: attachment.duration,
+  });
+
+  const handlePrimaryClick = async () => {
+    if (loaded && resolvedSrc) {
+      useAudio.getState().toggle(makeTrack(resolvedSrc));
+      return;
+    }
+    if (loading) {
+      useMediaLoader.getState().cancel(mediaKey);
+      return;
+    }
+    const objectUrl = await useMediaLoader.getState().start(mediaKey, attachment.url, {
+      expectedSize: attachment.size,
+    });
+    if (objectUrl) {
+      useAudio.getState().toggle(makeTrack(objectUrl));
+    }
   };
 
-  const toggle = () => useAudio.getState().toggle(track);
   const elapsed = active ? currentTime : 0;
 
   return (
@@ -52,38 +78,60 @@ export function AudioAttachment({
       onClick={(event) => event.stopPropagation()}
     >
       <div className="relative shrink-0">
-        <motion.button
-          type="button"
-          onClick={toggle}
-          aria-label={playing ? "Pause" : voice ? "Play voice message" : "Play"}
-          whileTap={{ scale: 0.9 }}
-          transition={SPRING_SNAPPY}
-          className={cn(
-            "flex size-[42px] items-center justify-center rounded-full transition-colors duration-150",
-            mine
-              ? "bg-white text-accent hover:bg-white/92"
-              : "bg-accent text-accent-ink hover:bg-accent-hover",
-          )}
-        >
-          <AnimatePresence mode="popLayout" initial={false}>
-            <motion.span
-              key={buffering ? "loading" : playing ? "pause" : "play"}
-              initial={{ scale: 0.55, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.55, opacity: 0 }}
-              transition={SPRING_SNAPPY}
-              className="flex"
-            >
-              {buffering ? (
-                <Spinner className="size-4" />
-              ) : playing ? (
-                <Pause className="size-[18px] fill-current" aria-hidden="true" />
-              ) : (
-                <Play className="ml-0.5 size-[18px] fill-current" aria-hidden="true" />
-              )}
-            </motion.span>
-          </AnimatePresence>
-        </motion.button>
+        {!loaded ? (
+          <motion.button
+            type="button"
+            onClick={() => void handlePrimaryClick()}
+            aria-label={
+              loading
+                ? `Cancel loading ${voice ? "voice message" : attachment.fileName}`
+                : `Load and play ${voice ? "voice message" : attachment.fileName}`
+            }
+            whileTap={{ scale: 0.9 }}
+            transition={SPRING_SNAPPY}
+            className="flex items-center justify-center rounded-full"
+          >
+            <MediaDownloadButton
+              status={status}
+              progress={entry?.progress ?? null}
+              size="sm"
+              tone={mine ? "mine" : "accent"}
+            />
+          </motion.button>
+        ) : (
+          <motion.button
+            type="button"
+            onClick={() => void handlePrimaryClick()}
+            aria-label={playing ? "Pause" : voice ? "Play voice message" : "Play"}
+            whileTap={{ scale: 0.9 }}
+            transition={SPRING_SNAPPY}
+            className={cn(
+              "flex size-[42px] items-center justify-center rounded-full transition-colors duration-150",
+              mine
+                ? "bg-white text-accent hover:bg-white/92"
+                : "bg-accent text-accent-ink hover:bg-accent-hover",
+            )}
+          >
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={buffering ? "loading" : playing ? "pause" : "play"}
+                initial={{ scale: 0.55, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.55, opacity: 0 }}
+                transition={SPRING_SNAPPY}
+                className="flex"
+              >
+                {buffering ? (
+                  <Spinner className="size-4" />
+                ) : playing ? (
+                  <Pause className="size-[18px] fill-current" aria-hidden="true" />
+                ) : (
+                  <Play className="ml-0.5 size-[18px] fill-current" aria-hidden="true" />
+                )}
+              </motion.span>
+            </AnimatePresence>
+          </motion.button>
+        )}
         {voice && !mine && (
           <span className="absolute -bottom-0.5 -right-0.5 flex items-center justify-center rounded-full ring-2 ring-bubble-other">
             <Avatar name={sender} className="size-4 text-[7px]" />
@@ -105,14 +153,34 @@ export function AudioAttachment({
           )}
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn(active && (mine ? "font-medium text-white" : "font-medium text-accent-text"))}>
-              {active ? formatDuration(currentTime) : duration ? formatDuration(duration) : "--:--"}
-            </span>
-            {voice && !active && (
-              <span
-                aria-hidden="true"
-                className={cn("size-1.5 shrink-0 rounded-full", mine ? "bg-white/85" : "bg-accent")}
-              />
+            {loading ? (
+              <span className="truncate">
+                {entry && entry.total > 0
+                  ? `${formatBytes(entry.loaded)} / ${formatBytes(entry.total)}`
+                  : entry && entry.loaded > 0
+                    ? formatBytes(entry.loaded)
+                    : "Loading…"}
+              </span>
+            ) : status === "error" ? (
+              <span className="truncate">Tap to retry</span>
+            ) : (
+              <>
+                <span className={cn(active && (mine ? "font-medium text-white" : "font-medium text-accent-text"))}>
+                  {active ? formatDuration(currentTime) : duration ? formatDuration(duration) : "--:--"}
+                </span>
+                {voice && !active && (
+                  <span
+                    aria-hidden="true"
+                    className={cn("size-1.5 shrink-0 rounded-full", mine ? "bg-white/85" : "bg-accent")}
+                  />
+                )}
+                {!loaded && attachment.size && (
+                  <span className="truncate opacity-85">{formatBytes(attachment.size)}</span>
+                )}
+                {loaded && !voice && attachment.size && !active && (
+                  <span className="truncate">{formatBytes(attachment.size)}</span>
+                )}
+              </>
             )}
             <AnimatePresence initial={false}>
               {active && (
@@ -137,9 +205,6 @@ export function AudioAttachment({
                 </motion.button>
               )}
             </AnimatePresence>
-            {!voice && attachment.size && (
-              <span className="truncate">{formatBytes(attachment.size)}</span>
-            )}
           </span>
           {meta}
         </div>

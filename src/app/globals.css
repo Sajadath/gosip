@@ -380,6 +380,67 @@
   display: none;
 }
 
+/* Telegram-style on-demand media loader spin animations */
+@keyframes tg-loader-rotate {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tg-loader-spin {
+  animation: tg-loader-rotate 1.15s linear infinite;
+}
+
+.tg-loader-spin-slow {
+  animation: tg-loader-rotate 2.2s linear infinite;
+}
+
+/* Responsive Admin Users Table using CSS container queries */
+.admin-table-wrap {
+  container-type: inline-size;
+}
+
+@container (width < 680px) {
+  .admin-users-table,
+  .admin-users-table tbody,
+  .admin-users-table tr,
+  .admin-users-table th,
+  .admin-users-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-users-table thead {
+    display: none;
+  }
+
+  .admin-users-table tbody tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--line-strong);
+  }
+
+  .admin-users-table tbody th,
+  .admin-users-table tbody td {
+    border-bottom: none;
+    padding: 0.35rem 1rem;
+    text-align: left;
+  }
+
+  .admin-users-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--subtle);
+    margin-bottom: 0.15rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

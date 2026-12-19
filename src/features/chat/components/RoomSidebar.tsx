@@ -22,6 +22,7 @@ import {
   Pencil,
   Search,
   Settings,
+  Shield,
   Sun,
   Trash2,
   Users,
@@ -460,6 +461,13 @@ function SidebarMenu({
           </DropdownMenu.Item>
 
           <DropdownMenu.Separator className={menuSeparatorClass} />
+          {user?.isAdmin && (
+            <DropdownMenu.Item asChild className={menuItemClass}>
+              <Link href="/admin" onClick={onNavigate}>
+                <Shield aria-hidden="true" /> Admin panel
+              </Link>
+            </DropdownMenu.Item>
+          )}
           <DropdownMenu.Item asChild className={menuItemClass}>
             <Link href="/streams" onClick={onNavigate}>
               <MonitorPlay aria-hidden="true" /> Screen streaming

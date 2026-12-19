@@ -29,6 +29,33 @@ export function isUserOnline(userId: string): boolean {
   return (globalPresence.get(userId) ?? 0) > 0;
 }
 
+export function onlineUserCount(): number {
+  let count = 0;
+  for (const n of globalPresence.values()) {
+    if (n > 0) count += 1;
+  }
+  return count;
+}
+
+/** Immediately closes all global inbox and room SSE connections for a user (used on ban/suspend/delete/revoke). */
+export function disconnectUserEverywhere(userId: string) {
+  const conns = userHubs.get(userId);
+  if (conns) {
+    for (const conn of [...conns.values()]) {
+      try {
+        conn.close();
+      } catch {
+        // ignore
+      }
+    }
+    userHubs.delete(userId);
+  }
+  for (const hub of hubs.values()) {
+    hub.disconnectUser(userId, { type: "member.kicked", roomId: "", userId, banned: true });
+  }
+  globalPresence.delete(userId);
+}
+
 export function publishToUser(userId: string, event: UserServerEvent) {
   const conns = userHubs.get(userId);
   if (!conns || conns.size === 0) return;

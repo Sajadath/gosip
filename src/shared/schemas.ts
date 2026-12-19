@@ -59,6 +59,34 @@ export const deleteAccountSchema = z.object({
   password: z.string().min(1, "Password is required").max(LIMITS.maxPasswordLength),
 });
 
+export const adminCreateUserSchema = z.object({
+  username: usernameSchema,
+  displayName: nameSchema,
+  password: passwordSchema,
+  bio: bioSchema.optional().default(""),
+  isAdmin: z.boolean().optional().default(false),
+});
+
+export const adminUpdateUserSchema = z.object({
+  username: usernameSchema.optional(),
+  displayName: nameSchema.optional(),
+  bio: bioSchema.optional(),
+  newPassword: passwordSchema.optional(),
+  revokeSessionsOnPasswordChange: z.boolean().optional().default(true),
+  isAdmin: z.boolean().optional(),
+  status: z.enum(["active", "suspended", "banned"]).optional(),
+  suspendedUntil: z.string().datetime().nullable().optional(),
+  suspendMinutes: z.number().int().min(1).max(525_600 * 5).nullable().optional(),
+  moderationReason: z.string().trim().max(300).optional(),
+  clearAvatar: z.boolean().optional(),
+  chatBgPreset: z
+    .enum(["default", "aurora", "ocean", "sunset", "emerald", "obsidian", "custom"])
+    .optional(),
+  chatBgBlur: z.number().int().min(0).max(20).optional(),
+  chatBgDim: z.number().int().min(0).max(80).optional(),
+  clearChatBg: z.boolean().optional(),
+});
+
 export const createMessageSchema = z.object({
   id: idSchema.optional(),
   text: z
