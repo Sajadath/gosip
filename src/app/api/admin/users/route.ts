@@ -5,6 +5,7 @@ import { createId } from "@/shared/id";
 import { adminCreateUserSchema } from "@/shared/schemas";
 import { toAdminUserSummary } from "@/server/admin";
 import { assertSameOrigin, hashPassword, requireAdmin } from "@/server/auth";
+import { DATA_DIR } from "@/server/config";
 import { prisma } from "@/server/db";
 import { handler, HttpError, json, readJson } from "@/server/http";
 import { onlineUserCount } from "@/server/realtime";
@@ -94,12 +95,21 @@ export const GET = handler(async (request: NextRequest) => {
     totalRooms,
   };
 
+  const isRailway = Boolean(process.env.RAILWAY_ENVIRONMENT);
+  const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH || null;
+
   return json({
     users: users.map(toAdminUserSummary),
     total: totalFiltered,
     page,
     pageSize,
     stats,
+    storage: {
+      dataDir: DATA_DIR,
+      volumeMounted: Boolean(volumePath),
+      volumePath,
+      ephemeralWarning: isRailway && !volumePath,
+    },
   });
 });
 

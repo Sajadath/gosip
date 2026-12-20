@@ -21,6 +21,12 @@ export interface AdminUsersListResponse {
   page: number;
   pageSize: number;
   stats: AdminOverviewStats;
+  storage?: {
+    dataDir: string;
+    volumeMounted: boolean;
+    volumePath: string | null;
+    ephemeralWarning: boolean;
+  };
 }
 
 export interface AdminCreateUserPayload {

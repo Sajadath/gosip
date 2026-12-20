@@ -72,20 +72,20 @@ function RoomLauncher() {
   if (!user) {
     return (
       <div className="rounded-[24px] border border-line bg-surface p-5 shadow-md">
-        <p className="text-sm font-medium text-ink">Sign in or create an account to start chatting</p>
-        <p className="mt-1 text-xs leading-relaxed text-muted">
+        <p className="text-sm font-semibold text-ink">Sign in or create an account to start chatting</p>
+        <p className="mt-1.5 text-xs leading-relaxed text-muted">
           Create groups with custom photos and admin controls, message people directly by @username, and keep Saved
-          Messages backed by a real SQLite database.
+          Messages synced across your devices.
         </p>
-        <div className="mt-4 flex flex-col gap-2.5 sm:flex-row">
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <Link
             href="/auth?mode=register"
-            className={buttonClass({ variant: "primary", size: "lg", className: "group flex-1" })}
+            className={buttonClass({ variant: "primary", size: "lg", className: "group w-full" })}
           >
             Create account
             <ArrowRight className="size-4 transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
           </Link>
-          <Link href="/auth?mode=login" className={buttonClass({ variant: "secondary", size: "lg", className: "flex-1" })}>
+          <Link href="/auth?mode=login" className={buttonClass({ variant: "secondary", size: "lg", className: "w-full" })}>
             Sign in
           </Link>
         </div>
@@ -375,8 +375,8 @@ export default function Landing() {
               Fast rooms for chat, voice, and files.
             </h1>
             <p className="mt-3.5 max-w-md text-pretty text-[15px] leading-relaxed text-muted">
-              No sign-up or phone number. Pick a display name, open the lounge, or start a private room with a shareable
-              code — files up to 500&nbsp;MB stream live.
+              Private rooms, direct messages, voice notes, and live screen streaming — files up to 500&nbsp;MB stream
+              live.
             </p>
             <div className="mt-7">
               <RoomLauncher />

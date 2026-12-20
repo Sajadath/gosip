@@ -8,6 +8,7 @@ import { AVATARS_DIR, BACKGROUNDS_DIR, DATA_DIR, roomPaths } from "./config";
 const globalForPrisma = globalThis as unknown as {
   __gosipPrisma?: PrismaClient;
   __gosipDbReady?: Promise<void>;
+  __gosipShutdownHook?: boolean;
 };
 
 export const prisma =
@@ -164,6 +165,23 @@ async function initializeDatabase() {
   void runHousekeeping();
   const timer = setInterval(() => void runHousekeeping(), 6 * 60 * 60 * 1000);
   timer.unref?.();
+
+  // Flush SQLite WAL into main gosip.db before container shutdown on redeploy.
+  if (!globalForPrisma.__gosipShutdownHook) {
+    globalForPrisma.__gosipShutdownHook = true;
+    const shutdown = async (signal: string) => {
+      try {
+        await prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(TRUNCATE);");
+        await prisma.$disconnect();
+      } catch {
+        // ignore errors during shutdown
+      } finally {
+        process.exit(signal === "SIGTERM" ? 0 : 130);
+      }
+    };
+    process.once("SIGTERM", () => void shutdown("SIGTERM"));
+    process.once("SIGINT", () => void shutdown("SIGINT"));
+  }
 }
 
 export function ensureDbReady(): Promise<void> {

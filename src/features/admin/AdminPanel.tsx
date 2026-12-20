@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   ArrowLeft,
   Ban,
   CheckCircle2,
@@ -120,6 +121,7 @@ export function AdminPanel({
   };
 
   const stats = usersQuery.data?.stats;
+  const storage = usersQuery.data?.storage;
   const users = usersQuery.data?.users ?? [];
   const total = usersQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -175,6 +177,24 @@ export function AdminPanel({
             )}
           </div>
         </header>
+
+        {/* Ephemeral storage warning when deployed on Railway without a Volume */}
+        {storage?.ephemeralWarning && (
+          <div
+            role="alert"
+            className="mb-6 flex items-start gap-3 rounded-[18px] border border-danger/35 bg-danger-subtle px-4 py-3 text-sm text-ink"
+          >
+            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-danger" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-semibold text-danger">No persistent Railway Volume mounted</p>
+              <p className="mt-0.5 text-xs text-muted">
+                The SQLite database (<code className="font-mono">{storage.dataDir}/gosip.db</code>) is currently on
+                ephemeral container storage and will reset on every push/redeploy. Attach a Volume in Railway
+                (Service → Volumes → Add Volume → Mount Path: <code className="font-mono">/app/data</code>).
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Stats grid */}
         <section aria-label="Overview statistics" className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
