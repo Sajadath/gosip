@@ -1,6 +1,18 @@
 "use client";
 
-import { ArrowRight, AtSign, Check, Eye, EyeOff, Lock, ShieldCheck, Sparkles, User as UserIcon, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  AtSign,
+  Check,
+  Eye,
+  EyeOff,
+  Lock,
+  ShieldCheck,
+  KeyRound,
+  User as UserIcon,
+  X,
+} from "lucide-react";
 import { AnimatePresence, motion, useAnimate, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,6 +24,7 @@ import { ApiError, authApi } from "@/features/chat/api";
 import { cn } from "@/lib/cn";
 import { EASE_SMOOTH, SPRING_PANEL, SPRING_PILL, SPRING_SNAPPY } from "@/lib/motion";
 import { LIMITS } from "@/shared/chat";
+import { useElementHeight } from "@/hooks/useElementHeight";
 import { useAuth } from "./store";
 
 type AuthMode = "login" | "register";
@@ -26,11 +39,7 @@ function BarcodeScannerOverlay({ state }: { state: "scanning" | "rejected" | "lo
   const isRejected = state === "rejected";
   const isLocked = state === "locked";
 
-  const bracketColor = isRejected
-    ? "border-danger"
-    : isLocked
-      ? "border-online"
-      : "border-accent";
+  const bracketColor = isRejected ? "border-danger" : isLocked ? "border-online" : "border-accent";
 
   const beamGradient = isRejected
     ? "from-transparent via-[#ff5964] to-transparent"
@@ -211,11 +220,7 @@ function SmoothField({
 
   const triggerKeyBounce = () => {
     if (reducedMotion || !orbScope.current) return;
-    void animateOrb(
-      orbScope.current,
-      { scale: [1, 1.16, 0.96, 1] },
-      { duration: 0.2, ease: "easeOut" },
-    );
+    void animateOrb(orbScope.current, { scale: [1, 1.16, 0.96, 1] }, { duration: 0.2, ease: "easeOut" });
   };
 
   const radiusClass = !converged
@@ -232,12 +237,7 @@ function SmoothField({
     <motion.div
       initial={false}
       animate={{
-        marginTop:
-          stackPosition === "top" || stackPosition === "single"
-            ? 0
-            : converged
-              ? -1
-              : 14,
+        marginTop: stackPosition === "top" || stackPosition === "single" ? 0 : converged ? -1 : 14,
       }}
       transition={{ duration: 0.34, ease: EASE_SMOOTH }}
       className="relative"
@@ -349,7 +349,14 @@ export function AuthScreen({
   const [username, setUsername] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
-  const [bio, setBio] = useState("");
+  const [detailsDone, setDetailsDone] = useState(false);
+  const [inviteRequired, setInviteRequired] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const details = mode === "register" && !detailsDone;
+  const page = mode === "login" ? "login" : details ? "identity" : "password";
+  const fields = useRef<HTMLDivElement>(null);
+  const height = useElementHeight(fields);
+  const [invite, setInvite] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   const [focusedField, setFocusedField] = useState<string | null>(null);
@@ -371,13 +378,23 @@ export function AuthScreen({
     timersRef.current.push(id);
   };
 
-  const isBusy = phase === "scanning" || phase === "rejected" || phase === "locked" || phase === "accepted" || phase === "exiting";
-  const isConverged = phase === "scanning" || phase === "rejected" || phase === "locked";
+  const isBusy =
+    phase === "scanning" ||
+    phase === "rejected" ||
+    phase === "locked" ||
+    phase === "accepted" ||
+    phase === "exiting";
+  const isConverged = phase !== "idle";
   const isSuccessPhase = phase === "accepted" || phase === "exiting";
 
   const switchMode = (next: AuthMode) => {
     if (next === mode || isBusy) return;
     setMode(next);
+    setDetailsDone(false);
+    setPassword("");
+    setConfirmation("");
+    setShowPassword(false);
+    setFocusedField(null);
     setError(null);
     setPhase("idle");
   };
@@ -397,10 +414,13 @@ export function AuthScreen({
       );
     }
 
-    schedule(() => {
-      setError(message);
-      setPhase("idle");
-    }, reducedMotion ? 160 : 540);
+    schedule(
+      () => {
+        setError(message);
+        setPhase("idle");
+      },
+      reducedMotion ? 160 : 540,
+    );
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -408,6 +428,38 @@ export function AuthScreen({
     if (isBusy) return;
 
     const normalized = username.trim().replace(/^@+/, "");
+    if (details) {
+      if (!normalized || !displayName.trim()) return playRejectAnimation("Enter your username and display name.");
+      setError(null);
+      setFocusedField(null);
+      setPhase("scanning");
+      try {
+        const [result] = await Promise.all([
+          authApi.checkUsername(normalized, displayName.trim()),
+          new Promise((resolve) => schedule(() => resolve(true), reducedMotion ? 0 : 1250)),
+        ]);
+        setUsername(result.username);
+        setInviteRequired(result.inviteRequired);
+        setPhase("locked");
+        schedule(
+          () => {
+            setDetailsDone(true);
+            setPhase("idle");
+            schedule(() => document.getElementById("auth-password")?.focus({ preventScroll: true }), 40);
+          },
+          reducedMotion ? 160 : 1250,
+        );
+      } catch (err) {
+        playRejectAnimation(err instanceof ApiError ? err.message : "Couldn't check username. Try again.");
+      }
+      return;
+    }
+    if (mode === "register") {
+      if (password.length < LIMITS.minPasswordLength)
+        return playRejectAnimation("Use at least " + LIMITS.minPasswordLength + " characters.");
+      if (password !== confirmation) return playRejectAnimation("Passwords don't match.");
+      if (inviteRequired && !invite.trim()) return playRejectAnimation("Enter your invite code.");
+    }
     if (!normalized || !password) {
       playRejectAnimation("Enter both your username and password.");
       return;
@@ -430,7 +482,7 @@ export function AuthScreen({
               username: normalized,
               displayName: displayName.trim() || normalized,
               password,
-              bio: bio.trim(),
+              invite,
             })
           : authApi.login({
               username: normalized,
@@ -444,8 +496,8 @@ export function AuthScreen({
       // Step 1: Lock the stacked inputs & scanner brackets in emerald green
       setPhase("locked");
 
-      const lockMs = reducedMotion ? 160 : 580;
-      const acceptedHoldMs = reducedMotion ? 500 : 1550;
+      const lockMs = reducedMotion ? 160 : 1450;
+      const acceptedHoldMs = reducedMotion ? 500 : 1950;
       const exitMs = reducedMotion ? 140 : 320;
 
       schedule(() => {
@@ -466,10 +518,15 @@ export function AuthScreen({
       }, lockMs);
     } catch (err) {
       await new Promise<void>((resolve) => schedule(resolve, reducedMotion ? 80 : 460));
-      playRejectAnimation(err instanceof ApiError ? err.message : "Invalid username or password");
+      if (mode === "register" && err instanceof ApiError) {
+        if (err.status === 409) setDetailsDone(false);
+        if (err.status === 403) setInviteRequired(true);
+      }
+      playRejectAnimation(err instanceof ApiError ? err.message : "Unable to connect. Try again.");
     }
   };
 
+  const finishing = !details && (phase === "locked" || isSuccessPhase);
   const showErrorBorder = phase === "rejected" || (!!error && phase === "idle");
 
   return (
@@ -485,11 +542,7 @@ export function AuthScreen({
       <div className="relative z-[1] flex flex-1 items-center justify-center px-4 pb-12 pt-4">
         <motion.section
           initial={{ opacity: 0, y: 14, scale: 0.98 }}
-          animate={
-            phase === "exiting"
-              ? { opacity: 0, y: -14, scale: 0.97 }
-              : { opacity: 1, y: 0, scale: 1 }
-          }
+          animate={phase === "exiting" ? { opacity: 0, y: -14, scale: 0.97 } : { opacity: 1, y: 0, scale: 1 }}
           transition={phase === "exiting" ? { duration: 0.28, ease: EASE_SMOOTH } : SPRING_PANEL}
           className={cn(
             "tg-island relative w-full max-w-[408px] overflow-hidden rounded-[28px] border p-6 transition-[border-color,box-shadow] duration-500 sm:p-7",
@@ -547,7 +600,7 @@ export function AuthScreen({
                         ? "locked"
                         : phase === "scanning"
                           ? "scanning"
-                          : mode
+                          : page
                   }
                   initial={{ opacity: 0, y: 5 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -560,23 +613,35 @@ export function AuthScreen({
                         ? "Account Created"
                         : "Verified Successfully"
                       : phase === "locked"
-                        ? "Credentials Matched"
+                        ? details
+                          ? "Username available"
+                          : "Credentials Matched"
                         : phase === "scanning"
-                          ? "Verifying Credentials"
+                          ? details
+                            ? "Checking username"
+                            : "Verifying Credentials"
                           : mode === "login"
                             ? "Sign in to Gosip"
-                            : "Create your account"}
+                            : details
+                              ? "Create your account"
+                              : "Choose a password"}
                   </h1>
                   <p className="mt-1 text-xs leading-relaxed text-muted">
                     {isSuccessPhase
                       ? `Welcome, ${verifiedName}. Opening your chats…`
                       : phase === "locked"
-                        ? "Access granted — preparing your workspace…"
+                        ? details
+                          ? "Your name is ready."
+                          : "Access granted — preparing your workspace…"
                         : phase === "scanning"
-                          ? "Scanning your credentials securely…"
+                          ? details
+                            ? "Looking up your username…"
+                            : "Scanning your credentials securely…"
                           : mode === "login"
                             ? "Enter your username and password to continue."
-                            : "Choose a unique @username for groups, DMs, and Saved Messages."}
+                            : details
+                              ? "Step 1 of 2 · Choose your name."
+                              : `Step 2 of 2 · @${username}`}
                   </p>
                 </motion.div>
               </AnimatePresence>
@@ -587,9 +652,9 @@ export function AuthScreen({
           <motion.div
             initial={false}
             animate={{
-              height: phase === "locked" || isSuccessPhase ? 0 : "auto",
-              opacity: phase === "locked" || isSuccessPhase ? 0 : phase === "scanning" ? 0.45 : 1,
-              marginTop: phase === "locked" || isSuccessPhase ? 0 : 16,
+              height: isSuccessPhase ? 0 : "auto",
+              opacity: isSuccessPhase ? 0 : phase === "scanning" ? 0.45 : 1,
+              marginTop: isSuccessPhase ? 0 : 16,
             }}
             transition={{ duration: 0.26, ease: EASE_SMOOTH }}
             className={cn("relative z-[1] overflow-hidden", isBusy && "pointer-events-none")}
@@ -635,65 +700,70 @@ export function AuthScreen({
 
           {/* Main Form Stage — steady height prevents layout jumps during scan & morph */}
           <form onSubmit={handleSubmit} className="relative z-[1] mt-5" noValidate>
-            <div
-              ref={stageScope}
-              className={cn(
-                "relative flex flex-col justify-center",
-                mode === "login" ? "min-h-[168px]" : "min-h-[304px]",
-              )}
+            <motion.div
+              initial={false}
+              animate={{ height: height || "auto" }}
+              transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 340, damping: 35 }}
             >
-              <AnimatePresence mode="wait" initial={false}>
-                {isSuccessPhase ? (
-                  /* Converged Center Glossy Square + Smooth Animated Green Tick */
+              <div ref={fields}>
+                {mode === "register" && (
                   <motion.div
-                    key="verified-center"
-                    initial={{ opacity: 0, scale: 0.68 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ type: "spring", stiffness: 360, damping: 24 }}
-                    className="flex flex-col items-center justify-center py-6"
+                    initial={false}
+                    animate={{
+                      height: isSuccessPhase ? 0 : 24,
+                      marginBottom: isSuccessPhase ? 0 : 16,
+                      opacity: finishing ? 0 : 1,
+                    }}
+                    transition={{ duration: reducedMotion ? 0 : 0.38, ease: EASE_SMOOTH }}
+                    className="flex items-center gap-2 overflow-hidden"
                   >
-                    <div className="relative flex items-center justify-center">
-                      {/* Soft expanding emerald pulse ring */}
-                      {!reducedMotion && (
-                        <motion.span
-                          initial={{ scale: 0.78, opacity: 0.75 }}
-                          animate={{ scale: 1.85, opacity: 0 }}
-                          transition={{ duration: 0.85, ease: "easeOut" }}
-                          aria-hidden="true"
-                          className="pointer-events-none absolute size-[76px] rounded-[22px] border-2 border-online"
-                        />
-                      )}
-
-                      {/* Sleek Glassy Rounded Square Badge */}
-                      <motion.div
-                        initial={{ rotate: -6 }}
-                        animate={{ rotate: 0 }}
-                        transition={{ type: "spring", stiffness: 380, damping: 22 }}
-                        className="relative flex size-[80px] items-center justify-center rounded-[22px] border border-online/65 bg-surface shadow-[0_0_38px_rgba(74,210,124,0.34),inset_0_1px_0_rgba(255,255,255,0.16)]"
+                    {detailsDone && (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        aria-label="Back to name"
+                        onClick={() => {
+                          setDetailsDone(false);
+                          setError(null);
+                          setShowPassword(false);
+                        }}
+                        className="rounded-full p-1 text-muted hover:bg-raised"
                       >
-                        <svg viewBox="0 0 36 36" fill="none" className="size-10" aria-hidden="true">
-                          <motion.path
-                            d="M9 18.5L15.2 24.5L27.5 11.5"
-                            stroke="var(--online)"
-                            strokeWidth="3.4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            initial={{ pathLength: 0, opacity: 0.4 }}
-                            animate={{ pathLength: 1, opacity: 1 }}
-                            transition={{ duration: 0.48, delay: 0.08, ease: EASE_SMOOTH }}
+                        <ArrowLeft size={16} />
+                      </button>
+                    )}
+                    <div className="flex flex-1 gap-1.5" aria-hidden="true">
+                      {[0, 1].map((i) => (
+                        <div key={i} className="h-1 flex-1 overflow-hidden rounded-full bg-input-pill">
+                          <motion.div
+                            className="h-full origin-left rounded-full bg-accent"
+                            initial={{ scaleX: 0 }}
+                            animate={{ scaleX: i === 0 || detailsDone ? 1 : 0 }}
+                            transition={{ duration: 0.32, ease: EASE_SMOOTH }}
                           />
-                        </svg>
-                      </motion.div>
+                        </div>
+                      ))}
                     </div>
                   </motion.div>
-                ) : (
-                  /* Input Stack + Barcode Scanner Viewfinder */
+                )}
+                <div ref={stageScope} className={cn("relative flex flex-col justify-center", "min-h-[168px]")}>
+                  {finishing && (
+                    <VerifiedStack
+                      username={username}
+                      displayName={detailsDone ? displayName : null}
+                      invite={detailsDone && inviteRequired}
+                      accepted={isSuccessPhase}
+                    />
+                  )}
                   <motion.div
-                    key="inputs-stage"
                     initial={false}
-                    exit={{ opacity: 0, scale: 0.76, filter: "blur(4px)" }}
-                    transition={{ duration: 0.24, ease: EASE_SMOOTH }}
+                    animate={{ opacity: finishing ? 0 : 1 }}
+                    transition={{
+                      duration: reducedMotion ? 0 : 0.22,
+                      delay: finishing && !reducedMotion ? 0.18 : 0,
+                    }}
                     className="relative"
+                    inert={finishing}
                   >
                     <AnimatePresence>
                       {(phase === "scanning" || phase === "rejected" || phase === "locked") && (
@@ -701,34 +771,42 @@ export function AuthScreen({
                       )}
                     </AnimatePresence>
 
-                    <div className="relative flex flex-col">
-                      <SmoothField
-                        id="auth-username"
-                        label="Username"
-                        value={username}
-                        onChange={(v) => {
-                          setUsername(v);
-                          clearErrorOnEdit();
-                        }}
-                        placeholder="@yourID"
-                        icon={<AtSign className="size-3.5" aria-hidden="true" />}
-                        dropDelay={0.05}
-                        focused={focusedField === "username"}
-                        onFocus={() => setFocusedField("username")}
-                        onBlur={() => setFocusedField((f) => (f === "username" ? null : f))}
-                        readOnly={isBusy}
-                        hasError={showErrorBorder}
-                        isLockedSuccess={phase === "locked"}
-                        converged={isConverged}
-                        stackPosition="top"
-                        autoComplete="username"
-                        autoCapitalize="none"
-                        spellCheck={false}
-                        maxLength={LIMITS.maxUsernameLength + 1}
-                        required
-                      />
+                    <motion.div
+                      key={page}
+                      initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.24, ease: EASE_SMOOTH }}
+                      className="relative flex flex-col"
+                    >
+                      {!detailsDone && (
+                        <SmoothField
+                          id="auth-username"
+                          label="Username"
+                          value={username}
+                          onChange={(v) => {
+                            setUsername(v);
+                            clearErrorOnEdit();
+                          }}
+                          placeholder="@yourID"
+                          icon={<AtSign className="size-3.5" aria-hidden="true" />}
+                          dropDelay={0.05}
+                          focused={focusedField === "username"}
+                          onFocus={() => setFocusedField("username")}
+                          onBlur={() => setFocusedField((f) => (f === "username" ? null : f))}
+                          readOnly={isBusy}
+                          hasError={showErrorBorder}
+                          isLockedSuccess={phase === "locked"}
+                          converged={isConverged}
+                          stackPosition="top"
+                          autoComplete="username"
+                          autoCapitalize="none"
+                          spellCheck={false}
+                          maxLength={LIMITS.maxUsernameLength + 1}
+                          required
+                        />
+                      )}
 
-                      {mode === "register" && (
+                      {details && (
                         <SmoothField
                           id="auth-display-name"
                           label="Display name"
@@ -747,7 +825,7 @@ export function AuthScreen({
                           hasError={showErrorBorder}
                           isLockedSuccess={phase === "locked"}
                           converged={isConverged}
-                          stackPosition="middle"
+                          stackPosition="bottom"
                           autoComplete="name"
                           dir="auto"
                           maxLength={LIMITS.maxNameLength}
@@ -755,80 +833,106 @@ export function AuthScreen({
                         />
                       )}
 
-                      <SmoothField
-                        id="auth-password"
-                        label="Password"
-                        type={showPassword ? "text" : "password"}
-                        value={password}
-                        onChange={(v) => {
-                          setPassword(v);
-                          clearErrorOnEdit();
-                        }}
-                        placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"}
-                        icon={<Lock className="size-3.5" aria-hidden="true" />}
-                        dropDelay={mode === "register" ? 0.19 : 0.14}
-                        focused={focusedField === "password"}
-                        onFocus={() => setFocusedField("password")}
-                        onBlur={() => setFocusedField((f) => (f === "password" ? null : f))}
-                        readOnly={isBusy}
-                        hasError={showErrorBorder}
-                        isLockedSuccess={phase === "locked"}
-                        converged={isConverged}
-                        stackPosition={mode === "register" ? "middle" : "bottom"}
-                        autoComplete={mode === "register" ? "new-password" : "current-password"}
-                        minLength={mode === "register" ? LIMITS.minPasswordLength : 1}
-                        maxLength={LIMITS.maxPasswordLength}
-                        required
-                        rightSlot={
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword((v) => !v)}
-                            aria-label={showPassword ? "Hide password" : "Show password"}
-                            className="flex size-8 items-center justify-center rounded-full text-subtle transition-colors hover:bg-raised hover:text-ink"
-                          >
-                            {showPassword ? (
-                              <EyeOff className="size-4" aria-hidden="true" />
-                            ) : (
-                              <Eye className="size-4" aria-hidden="true" />
-                            )}
-                          </button>
-                        }
-                      />
-
-                      {mode === "register" && (
+                      {!details && (
                         <SmoothField
-                          id="auth-bio"
-                          label={
-                            <>
-                              Bio <span className="text-subtle">(optional)</span>
-                            </>
-                          }
-                          value={bio}
+                          id="auth-password"
+                          label="Password"
+                          type={showPassword ? "text" : "password"}
+                          value={password}
                           onChange={(v) => {
-                            setBio(v);
+                            setPassword(v);
                             clearErrorOnEdit();
                           }}
-                          placeholder="A short line about yourself"
-                          icon={<Sparkles className="size-3.5" aria-hidden="true" />}
-                          dropDelay={0.26}
-                          focused={focusedField === "bio"}
-                          onFocus={() => setFocusedField("bio")}
-                          onBlur={() => setFocusedField((f) => (f === "bio" ? null : f))}
+                          placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"}
+                          icon={<Lock className="size-3.5" aria-hidden="true" />}
+                          dropDelay={detailsDone ? 0.05 : 0.14}
+                          focused={focusedField === "password"}
+                          onFocus={() => setFocusedField("password")}
+                          onBlur={() => setFocusedField((f) => (f === "password" ? null : f))}
                           readOnly={isBusy}
                           hasError={showErrorBorder}
                           isLockedSuccess={phase === "locked"}
                           converged={isConverged}
-                          stackPosition="bottom"
-                          dir="auto"
-                          maxLength={LIMITS.maxBioLength}
+                          stackPosition={detailsDone ? "top" : "bottom"}
+                          autoComplete={mode === "register" ? "new-password" : "current-password"}
+                          minLength={mode === "register" ? LIMITS.minPasswordLength : 1}
+                          maxLength={LIMITS.maxPasswordLength}
+                          required
+                          rightSlot={
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword((v) => !v)}
+                              aria-label={showPassword ? "Hide password" : "Show password"}
+                              className="flex size-8 items-center justify-center rounded-full text-subtle transition-colors hover:bg-raised hover:text-ink"
+                            >
+                              {showPassword ? (
+                                <EyeOff className="size-4" aria-hidden="true" />
+                              ) : (
+                                <Eye className="size-4" aria-hidden="true" />
+                              )}
+                            </button>
+                          }
                         />
                       )}
-                    </div>
+                      {detailsDone && (
+                        <>
+                          <SmoothField
+                            id="auth-confirm"
+                            label="Confirm password"
+                            type={showPassword ? "text" : "password"}
+                            value={confirmation}
+                            onChange={(v) => {
+                              setConfirmation(v);
+                              clearErrorOnEdit();
+                            }}
+                            placeholder="Repeat your password"
+                            icon={<Lock className="size-3.5" />}
+                            focused={focusedField === "confirm"}
+                            onFocus={() => setFocusedField("confirm")}
+                            onBlur={() => setFocusedField(null)}
+                            dropDelay={0.12}
+                            readOnly={isBusy}
+                            hasError={showErrorBorder}
+                            isLockedSuccess={phase === "locked"}
+                            converged={isConverged}
+                            stackPosition={inviteRequired ? "middle" : "bottom"}
+                            autoComplete="new-password"
+                            maxLength={LIMITS.maxPasswordLength}
+                            required
+                          />
+                          {inviteRequired && (
+                            <SmoothField
+                              id="auth-invite"
+                              label="Invite code"
+                              value={invite}
+                              onChange={(v) => {
+                                setInvite(v);
+                                clearErrorOnEdit();
+                              }}
+                              placeholder="Enter your code"
+                              icon={<KeyRound className="size-3.5" />}
+                              focused={focusedField === "invite"}
+                              onFocus={() => setFocusedField("invite")}
+                              onBlur={() => setFocusedField(null)}
+                              dropDelay={0.19}
+                              readOnly={isBusy}
+                              hasError={showErrorBorder}
+                              isLockedSuccess={phase === "locked"}
+                              converged={isConverged}
+                              stackPosition="bottom"
+                              autoComplete="off"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              required
+                            />
+                          )}
+                        </>
+                      )}
+                    </motion.div>
                   </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
+                </div>
+              </div>
+            </motion.div>
             {/* Clean inline error message — appears only once inputs separate back to idle */}
             <AnimatePresence initial={false}>
               {error && phase === "idle" && (
@@ -873,7 +977,7 @@ export function AuthScreen({
                     className="inline-flex items-center gap-2 text-white"
                   >
                     <span className="size-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-                    <span>Verifying…</span>
+                    <span>{details ? "Checking…" : "Verifying…"}</span>
                   </motion.span>
                 ) : phase === "locked" || isSuccessPhase ? (
                   <motion.span
@@ -885,7 +989,7 @@ export function AuthScreen({
                     className="inline-flex items-center gap-2 text-white"
                   >
                     <ShieldCheck className="size-4" aria-hidden="true" />
-                    <span>Verified &amp; Secured</span>
+                    <span>{details ? "Available" : "Verified & Secured"}</span>
                   </motion.span>
                 ) : phase === "rejected" ? (
                   <motion.span
@@ -901,14 +1005,14 @@ export function AuthScreen({
                   </motion.span>
                 ) : (
                   <motion.span
-                    key={`btn-${mode}`}
+                    key={`btn-${page}`}
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -6 }}
                     transition={{ duration: 0.16, ease: EASE_SMOOTH }}
                     className="inline-flex items-center gap-2"
                   >
-                    <span>{mode === "login" ? "Sign in" : "Create account"}</span>
+                    <span>{mode === "login" ? "Sign in" : details ? "Continue" : "Create account"}</span>
                     <ArrowRight className="size-4" aria-hidden="true" />
                   </motion.span>
                 )}
@@ -918,5 +1022,114 @@ export function AuthScreen({
         </motion.section>
       </div>
     </main>
+  );
+}
+
+// The front sheet stays mounted from the initial overlap through the check stroke.
+function VerifiedStack({
+  username,
+  displayName,
+  invite,
+  accepted,
+}: {
+  username: string;
+  displayName: string | null;
+  invite: boolean;
+  accepted: boolean;
+}) {
+  const reduced = useReducedMotion();
+  const cards = [
+    { icon: AtSign, label: username },
+    ...(displayName !== null ? [{ icon: UserIcon, label: displayName }] : []),
+    { icon: Lock, label: "••••••••" },
+    ...(displayName !== null ? [{ icon: Lock, label: "••••••••" }] : []),
+    ...(invite ? [{ icon: KeyRound, label: "••••••" }] : []),
+  ];
+  const previous = displayName === null ? 0 : 2;
+  const center = (cards.length - previous - 1) / 2;
+  const morph = reduced ? 0 : 0.52;
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center">
+      {cards.map(({ icon: Icon, label }, i) => {
+        const front = i === 0;
+        const prior = i < previous;
+        const offset = i * 9 - (cards.length - 1) * 4.5;
+        const start = prior ? -62 + i * 30 : (i - previous - center) * 47;
+        return (
+          <motion.div
+            key={i}
+            className="absolute flex items-center justify-center overflow-hidden border border-online/60 bg-surface shadow-md"
+            style={{ zIndex: cards.length - i }}
+            initial={
+              reduced ? false : { y: start, opacity: 0, width: "calc(100% + 0px)", height: 48, borderRadius: 14 }
+            }
+            animate={
+              accepted
+                ? {
+                    width: "calc(0% + 80px)",
+                    height: 80,
+                    borderRadius: 22,
+                    y: 0,
+                    opacity: front ? 1 : 0,
+                    scale: 1,
+                  }
+                : {
+                    width: "calc(100% + 0px)",
+                    height: 52,
+                    borderRadius: 16,
+                    y: offset,
+                    opacity: 1,
+                    scale: 1 - i * 0.046,
+                  }
+            }
+            transition={
+              accepted
+                ? { duration: morph, ease: EASE_SMOOTH, opacity: { duration: morph * 0.6 } }
+                : {
+                    duration: reduced ? 0 : 0.58,
+                    delay: reduced ? 0 : 0.22 + (cards.length - 1 - i) * 0.075,
+                    ease: EASE_SMOOTH,
+                    opacity: { duration: reduced ? 0 : 0.2, delay: reduced ? 0 : prior ? 0.32 : 0.12 },
+                  }
+            }
+          >
+            <motion.div
+              className="absolute inset-0 flex items-center gap-3 px-3 text-sm text-ink"
+              initial={false}
+              animate={{ opacity: accepted ? 0 : 1 }}
+              transition={{ duration: reduced ? 0 : 0.15 }}
+            >
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-online/15 text-online">
+                <Icon size={15} />
+              </span>
+              <span className="truncate">{label}</span>
+              <Check className="ml-auto shrink-0 text-online" size={17} />
+            </motion.div>
+            {front && accepted && (
+              <svg viewBox="0 0 36 36" className="size-10" fill="none">
+                <motion.path
+                  d="M9 18.5L15.2 24.5L27.5 11.5"
+                  stroke="var(--online)"
+                  strokeWidth="3.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={{ pathLength: 0, opacity: 0 }}
+                  animate={{ pathLength: 1, opacity: 1 }}
+                  transition={{ duration: reduced ? 0 : 0.52, delay: morph * 0.82, ease: EASE_SMOOTH }}
+                />
+              </svg>
+            )}
+          </motion.div>
+        );
+      })}
+      {accepted && !reduced && (
+        <motion.span
+          className="absolute size-20 rounded-[22px] border-2 border-online"
+          initial={{ opacity: 0, scale: 1 }}
+          animate={{ opacity: [0, 0.65, 0], scale: [1, 1, 1.72] }}
+          transition={{ duration: 0.82, delay: morph, times: [0, 0.15, 1], ease: "easeOut" }}
+        />
+      )}
+    </div>
   );
 }

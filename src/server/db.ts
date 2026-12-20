@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import {maintenance} from "./maintenance"
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { BUILTIN_ROOMS, PUBLIC_LOUNGE_ID } from "@/shared/chat";
@@ -11,15 +12,18 @@ const globalForPrisma = globalThis as unknown as {
   __gosipShutdownHook?: boolean;
 };
 
-export const prisma =
+export const database =
   globalForPrisma.__gosipPrisma ??
   new PrismaClient({
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.__gosipPrisma = prisma;
-}
+globalForPrisma.__gosipPrisma = database;
+// Detached presence tasks and server-rendered pages must not reopen SQLite during the swap.
+export const prisma = database.$extends({query:{$allOperations({args,query}){
+ if(maintenance.sealed)throw Error('Restore in progress')
+ return query(args)
+}}})
 
 interface LegacyStoredMessage {
   id: string;
@@ -155,12 +159,14 @@ async function initializeDatabase() {
 
   // Silent server-side housekeeping: prune expired sessions, orphaned files, and compact freed pages.
   const runHousekeeping = async () => {
+    if(maintenance.progress.active)return
+    maintenance.requests++
     try {
       const { pruneOrphanedStorage } = await import("./storage-cleanup");
       await pruneOrphanedStorage();
     } catch {
       // Never block server startup on background cleanup
-    }
+    }finally{maintenance.requests--}
   };
   void runHousekeeping();
   const timer = setInterval(() => void runHousekeeping(), 6 * 60 * 60 * 1000);

@@ -140,6 +140,7 @@ export interface RoomInfo {
   mutedUntil?: string | null;
   unreadCount?: number;
   /** Viewer's last read timestamp for this room (used to position unread divider & mentions). */
+  pinnedAt?: string | null;
   myLastReadAt?: string | null;
   /** Ordered IDs of unread messages that explicitly @mention the current user. */
   unreadMentionIds?: string[];

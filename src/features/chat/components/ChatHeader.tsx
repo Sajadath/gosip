@@ -38,6 +38,12 @@ import type { RoomInfo } from "@/shared/chat";
 import { roomsApi } from "../api";
 import { useAudio } from "../stores/audio";
 import { useRoomUi } from "../stores/room";
+import {useState} from "react"
+import {Search,Presentation,ListChecks} from "lucide-react"
+import {History,CatchUp} from "./History"
+import {Board} from "./Board"
+import {NewPoll} from "./Poll"
+import {ChartBar} from "lucide-react"
 import { MuteMenu } from "./MuteMenu";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { RoomStatus } from "./RoomStatus";
@@ -241,6 +247,7 @@ export function ChatHeader({
   const streamMode = useStreamStore((state) => state.mode);
   const setGoLiveOpen = useStreamStore((state) => state.setGoLiveOpen);
   const setStreamLayout = useStreamStore((state) => state.setLayout);
+  const [tool,show]=useState("")
   const canStream = room.kind !== "saved" && !room.isDraft;
   const canMute = room.kind !== "saved" && !room.isDraft;
 
@@ -358,6 +365,10 @@ export function ChatHeader({
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
                 <DropdownMenu.Content className={cn(menuContentClass, "w-52")} align="end" sideOffset={8} collisionPadding={12}>
+                <DropdownMenu.Item className={menuItemClass} onSelect={()=>show("search")}><Search size={16}/>Search messages</DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} onSelect={()=>show("board")}><Presentation size={16}/>Whiteboard</DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} onSelect={()=>show("poll")}><ChartBar size={16}/>New poll</DropdownMenu.Item>
+                <DropdownMenu.Item className={menuItemClass} onSelect={()=>show("catch")}><ListChecks size={16}/>Catch me up</DropdownMenu.Item>
                   <DropdownMenu.Item
                     className={menuItemClass}
                     onSelect={() => useRoomUi.getState().setInfoOpen(!infoOpen)}
@@ -414,6 +425,10 @@ export function ChatHeader({
             </DropdownMenu.Root>
           )}
         </div>
+        {tool==="search"&&<History room={room} close={()=>show("")} jump={onJump}/>}
+        {tool==="board"&&<Board room={room.id} close={()=>show("")}/>}
+        {tool==="poll"&&<NewPoll room={room.id} close={()=>show("")}/>}
+        <CatchUp key={room.id} room={room} open={tool==="catch"} close={()=>show("")}/>
         <LiveStreamBanner room={room} />
         <PinnedBar room={room} onJump={onJump} />
         <AnimatePresence initial={false}>{hasTrack && <NowPlayingBar key="player" />}</AnimatePresence>

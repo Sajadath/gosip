@@ -46,6 +46,7 @@ const FILTERS: { id: FilterTab; label: string }[] = [
   { id: "admins", label: "Admins" },
 ];
 
+import {AdminSections,type Section} from "./AdminSections"
 export function AdminPanel({
   adminUsername,
   adminUserId,
@@ -57,6 +58,7 @@ export function AdminPanel({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const [section,change]=useState<Section>('users')
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterTab>("all");
   const [page, setPage] = useState(1);
@@ -68,6 +70,7 @@ export function AdminPanel({
 
   const usersQuery = useQuery({
     queryKey: ["admin", "users", { q: search.trim(), filter, page, pageSize }],
+    enabled:section==="users",
     queryFn: () => adminApi.listUsers({ q: search.trim(), filter, page, pageSize }),
     staleTime: 10_000,
   });
@@ -147,14 +150,13 @@ export function AdminPanel({
                   {adminUsername}
                 </span>
               </div>
-              <p className="text-xs text-muted">
-                Manage users, roles, credentials, sessions, suspensions, and bans
-              </p>
+
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <ThemeToggle />
+            {section==="users"&&<>
             <Button
               size="sm"
               variant="secondary"
@@ -169,6 +171,7 @@ export function AdminPanel({
               <UserPlus className="size-3.5" />
               New user
             </Button>
+            </>}
             {isEnvAdmin && (
               <Button size="sm" variant="ghost" onClick={() => void handleAdminLogout()} title="Sign out of Admin Panel">
                 <LogOut className="size-3.5" />
@@ -177,6 +180,8 @@ export function AdminPanel({
             )}
           </div>
         </header>
+        <AdminSections section={section} change={change}/>
+        {section==="users"&&<>
 
         {/* Ephemeral storage warning when deployed on Railway without a Volume */}
         {storage?.ephemeralWarning && (
@@ -461,6 +466,7 @@ export function AdminPanel({
             </div>
           </div>
         </section>
+        </>}
       </div>
 
       <CreateUserDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={refresh} />

@@ -23,6 +23,7 @@ import { ReactionChips } from "./reactions/ReactionChips";
 import { ReactionPopover } from "./reactions/ReactionPopover";
 import { ReplyQuote } from "./ReplyQuote";
 import { RichText } from "./RichText";
+import {Poll} from "./Poll"
 
 const hoverActionClass =
   "flex size-7 items-center justify-center rounded-full text-muted transition-colors duration-100 hover:bg-raised hover:text-ink data-[state=open]:bg-raised data-[state=open]:text-ink";
@@ -503,7 +504,7 @@ function MessageRowImpl({
             visualMedia && "px-2 pb-1.5",
           )}
         >
-          <RichText text={text} mine={mine && !bare} bare={bare} />
+          {text.startsWith("[Poll] ")&&text.split("\n").length>=3?<Poll message={message} room={room}/>:<RichText text={text} mine={mine && !bare} bare={bare} />}
           <span className={cn("float-end ms-2.5 mt-[0.35em]", bare && "mt-7 text-sm")}>
             <Meta message={message} mine={mine} coarsePointer={coarsePointer} bare={bare} />
           </span>

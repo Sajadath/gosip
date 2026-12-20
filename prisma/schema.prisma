@@ -26,6 +26,7 @@ model User {
   createdAt        DateTime  @default(now())
   lastSeenAt       DateTime  @default(now())
 
+  clips Clip[]
   sessions     Session[]
   memberships  RoomMember[]
   messages     Message[]
@@ -70,6 +71,8 @@ model Room {
   updatedAt       DateTime @default(now()) @updatedAt
 
   owner    User?        @relation("CreatedRooms", fields: [ownerId], references: [id], onDelete: SetNull)
+  pins PinActivity[]
+  board BoardEvent[]
   members  RoomMember[]
   bans     RoomBan[]
   messages Message[]
@@ -89,6 +92,7 @@ model RoomMember {
   clearedAt     DateTime?
   joinedAt      DateTime  @default(now())
   lastReadAt    DateTime  @default(now())
+  pinnedAt DateTime?
 
   room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -152,6 +156,61 @@ model Message {
 
   @@index([roomId, createdAt, id])
   @@index([senderId])
+  @@index([roomId, attachmentKind, createdAt])
+}
+
+model PinActivity {
+ id Int @id @default(autoincrement())
+ roomId String
+ messageId String
+ createdAt DateTime @default(now())
+ room Room @relation(fields:[roomId], references:[id], onDelete:Cascade)
+ @@index([roomId,createdAt])
+}
+
+model RegistrationInvite {
+  id          String   @id
+  code        String   @unique
+  creatorId   String?
+  username    String
+  displayName String
+  enabled     Boolean  @default(true)
+  uses        Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  @@index([enabled, createdAt])
+}
+
+model InstanceSetting {
+ key String @id
+ value String
+}
+
+model PushDevice {
+ endpoint String @id
+ sessionId String
+ userId String
+ keys String
+ @@index([userId])
+}
+
+model BoardEvent {
+ id Int @id @default(autoincrement())
+ roomId String
+ userId String
+ payload String
+ room Room @relation(fields:[roomId], references:[id], onDelete:Cascade)
+ @@index([roomId,id])
+}
+
+model Clip {
+ id String @id
+ ownerId String
+ kind String
+ name String
+ data Bytes
+ owner User @relation(fields:[ownerId], references:[id], onDelete:Cascade)
+ @@index([ownerId,kind])
 }
 
 model MessageReaction {

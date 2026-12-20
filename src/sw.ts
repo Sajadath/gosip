@@ -1,8 +1,9 @@
+/// <reference lib="webworker" />
 import { defaultCache } from "@serwist/turbopack/worker";
 import { CacheFirst, ExpirationPlugin, NetworkOnly, Serwist } from "serwist";
 import type { PrecacheEntry, SerwistGlobalConfig } from "serwist";
 
-declare const self: ServiceWorkerGlobalScopeEventMap &
+declare const self: ServiceWorkerGlobalScope &
   SerwistGlobalConfig & {
     __SW_MANIFEST: (PrecacheEntry | string)[] | undefined;
   };
@@ -31,3 +32,22 @@ const serwist = new Serwist({
 });
 
 serwist.addEventListeners();
+self.addEventListener("push", (event) => {
+  event.waitUntil(
+    (async () => {
+      const { href, roomId } = event.data?.json() ?? {};
+      if (!href || new URL(href, self.location.origin).origin !== self.location.origin) return;
+      const windows = await self.clients.matchAll({ type: "window" });
+      if (windows.some((w) => w.visibilityState === "visible")) return;
+      await self.registration.showNotification("Gosip", {
+        body: "New message",
+        tag: "room-" + roomId,
+        data: { href },
+      });
+    })(),
+  );
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(event.notification.data.href));
+});

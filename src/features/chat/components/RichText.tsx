@@ -85,6 +85,18 @@ function renderMentionsAndEmojis(text: string, mine: boolean | undefined, myUser
   return nodes;
 }
 
+function formatted(text:string,mine?:boolean,username?:string){
+ return text.split(/(```[\s\S]+?```|`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|__[^_\n]+__|\*[^*\n]+\*)/g).map((part,i)=>{
+ const inner=part.slice(2,-2)
+ if(i%2===0)return <Fragment key={i}>{renderMentionsAndEmojis(part,mine,username)}</Fragment>
+ if(part.startsWith('```'))return <pre key={i} className="my-1 overflow-auto rounded bg-black/15 p-2 font-mono text-sm">{part.slice(3,-3)}</pre>
+ if(part.startsWith('`'))return <code key={i} className="rounded bg-black/15 px-1">{part.slice(1,-1)}</code>
+ if(part.startsWith('**'))return <strong key={i}>{renderMentionsAndEmojis(inner,mine,username)}</strong>
+ if(part.startsWith('~~'))return <del key={i}>{inner}</del>
+ if(part.startsWith('__'))return <u key={i}>{inner}</u>
+ return <em key={i}>{part.slice(1,-1)}</em>
+ })
+}
 export function RichText({
   text,
   mine,
@@ -125,7 +137,7 @@ export function RichText({
             {part}
           </a>
         ) : (
-          <Fragment key={index}>{renderMentionsAndEmojis(part, mine, user?.username)}</Fragment>
+          <Fragment key={index}>{formatted(part, mine, user?.username)}</Fragment>
         ),
       )}
     </>

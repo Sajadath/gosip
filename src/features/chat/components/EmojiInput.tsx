@@ -486,6 +486,16 @@ export function EmojiInput({
     if (event.nativeEvent.isComposing || composingRef.current) return;
 
     if (onKeyDownIntercept?.(event)) return;
+    if(event.ctrlKey||event.metaKey){
+      const mark:Record<string,string>={b:"**",i:"*",u:"__",e:"`"}
+      const token=mark[event.key.toLowerCase()]
+      const selected=window.getSelection()?.toString()
+      if(token&&selected){
+        event.preventDefault()
+        document.execCommand("insertText",false,token+selected+token)
+        return
+      }
+    }
 
     if (event.key === "Escape") {
       event.preventDefault();

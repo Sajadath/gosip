@@ -17,10 +17,11 @@ import { avatarUrl, fileUrl, roomPaths } from "./config";
 import { ensureDbReady, prisma, reclaimDbSpace } from "./db";
 import { HttpError } from "./http";
 import { getHub, publishToUser } from "./realtime";
+import {notifyRoom} from "./push"
 import { buildRoomInfo, getOrCreateDm, requireRoomAccess, toLastPreview } from "./rooms";
 import { deleteUploadFile } from "./storage-cleanup";
 
-const MESSAGE_INCLUDE = {
+export const MESSAGE_INCLUDE = {
   sender: {
     select: { id: true, username: true, displayName: true, avatarPath: true },
   },
@@ -280,6 +281,7 @@ export async function createMessage(
 
   const message = toMessage(created, room);
   getHub(room).publish({ type: "message.created", message });
+  void notifyRoom(room,user.id).catch(()=>console.warn("Push delivery unavailable"))
 
   // Broadcast live inbox update to ALL members of this room across all open tabs (enables instant live PMs & notifications!)
   void (async () => {

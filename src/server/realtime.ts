@@ -298,10 +298,11 @@ class RoomHub {
     }
   }
 
-  closeAll(event: ServerEvent) {
+  closeAll(event?: ServerEvent) {
+    if(this.membersTimer)clearTimeout(this.membersTimer)
     for (const connection of [...this.connections.values()]) {
       try {
-        connection.send(event);
+        if(event)connection.send(event);
       } catch {
         // ignore
       }
@@ -313,6 +314,15 @@ class RoomHub {
     }
     hubs.delete(this.room);
   }
+}
+
+export function drainConnections(){
+ for(const group of userHubs.values())for(const conn of [...group.values()])conn.close()
+ for(const hub of hubs.values())hub.closeAll()
+ for(const timer of presenceTimers.values())clearTimeout(timer)
+ presenceTimers.clear()
+ globalPresence.clear()
+ userHubs.clear()
 }
 
 export function getHub(room: Room): RoomHub {

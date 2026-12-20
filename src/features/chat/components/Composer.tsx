@@ -26,6 +26,7 @@ import { useUploads } from "../stores/uploads";
 import { KIND_LABEL, KindIcon } from "./attachments/kind";
 import { EmojiInput, type EmojiInputHandle } from "./EmojiInput";
 import { EmojiPanel } from "./reactions/EmojiPanel";
+import {Clips} from "./Clips"
 import { popoverClass } from "./reactions/ReactionPopover";
 import { VoiceRecorderBar } from "./VoiceRecorderBar";
 
@@ -578,7 +579,7 @@ export function Composer({
                         }
                       }}
                     >
-                      <EmojiPanel onSelect={insertEmoji} autoFocus={!coarsePointer} />
+                      <Clips select={file=>{useComposer.getState().addFiles(room,[file]);setEmojiOpen(false)}}><EmojiPanel onSelect={insertEmoji} autoFocus={!coarsePointer} /></Clips>
                     </Popover.Content>
                   </Popover.Portal>
                 </Popover.Root>

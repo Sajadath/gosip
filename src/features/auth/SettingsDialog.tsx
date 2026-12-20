@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation";
 import { Dialog as RadixDialog } from "radix-ui";
 import { useRef, useState, type FormEvent } from "react";
 import { sileo } from "sileo";
+import {BackgroundPush} from "./BackgroundPush"
 import { Avatar } from "@/components/ui/Avatar";
 import { AvatarCropDialog } from "@/components/ui/AvatarCropDialog";
 import { Button } from "@/components/ui/Button";
@@ -715,6 +716,7 @@ export function SettingsDialog({
                     <div className="rounded-[18px] bg-input-pill p-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
+                          <BackgroundPush/>
                           <p className="text-sm font-semibold text-ink">Desktop notifications</p>
                           <p className="mt-0.5 text-xs text-muted">
                             Notify you when Gosip is in a background tab. Muted chats and groups stay silent.

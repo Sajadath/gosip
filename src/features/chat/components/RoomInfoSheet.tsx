@@ -62,7 +62,7 @@ import { LIMITS, type BannedMember, type Member, type Message, type RoomInfo } f
 import { fileExtension, formatBytes, formatDuration } from "@/shared/files";
 import { ApiError, chatApi, downloadUrl, roomsApi, thumbnailUrl, usersApi } from "../api";
 import { MuteMenu } from "./MuteMenu";
-import { useMessages } from "../hooks/useMessages";
+import {useHistory} from "./History"
 import { useAudio } from "../stores/audio";
 import { useLightbox } from "../stores/lightbox";
 import { selectOnlineCount, useRoomUi } from "../stores/room";
@@ -147,7 +147,7 @@ function AvatarProgressRing({ progress }: { progress: number }) {
 
 function MediaTab({ messages }: { messages: Message[] }) {
   const images = useMemo(
-    () => messages.filter((m) => m.attachment?.kind === "image").reverse(),
+    () => messages.filter((m) => ["image","video"].includes(m.attachment?.kind??"")).reverse(),
     [messages],
   );
 
@@ -166,6 +166,7 @@ function MediaTab({ messages }: { messages: Message[] }) {
     <div className="grid grid-cols-3 gap-1.5 p-1">
       {images.map((message) => {
         const attachment = message.attachment!;
+        if(attachment.kind==="video")return <video key={message.id} className="aspect-square w-full rounded-lg bg-black" src={attachment.url} controls preload="metadata"/>
         const ext = fileExtension(attachment.fileName);
         const thumb = ext === "svg" || ext === "gif" ? attachment.url : thumbnailUrl(attachment.url, 240);
         return (
@@ -728,7 +729,8 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
   const setMembers = useRoomUi((state) => state.setMembers);
   const setRoomInfo = useRoomUi((state) => state.setRoomInfo);
   const total = members.length;
-  const { messages } = useMessages(room.id);
+  const history=useHistory({room:room.id,kind:tab},tab!=='members')
+  const messages=history.items.slice().reverse()
 
   // Fetch banned list for owners/admins
   const [banned, setBanned] = useState<BannedMember[]>([]);
@@ -1345,6 +1347,7 @@ function RoomInfoBody({ room, onClose }: { room: RoomInfo; onClose: () => void }
             {tab === "files" && <FilesTab messages={messages} />}
             {tab === "voice" && <VoiceTab messages={messages} />}
             {tab === "links" && <LinksTab messages={messages} />}
+            {tab!=="members"&&history.footer}
           </motion.div>
         </AnimatePresence>
       </div>

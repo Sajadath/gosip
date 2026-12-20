@@ -130,7 +130,10 @@ export const authApi = {
   me() {
     return request<{ user: AuthUser | null }>("/api/auth/me");
   },
-  register(payload: { username: string; displayName: string; password: string; bio?: string }) {
+  checkUsername(username: string, displayName: string) {
+    return request<{username: string; inviteRequired: boolean}>("/api/auth/availability", jsonRequest("POST", {username, displayName}));
+  },
+  register(payload: { username: string; displayName: string; password: string; bio?: string;invite?:string }) {
     return request<{ user: AuthUser }>("/api/auth/register", jsonRequest("POST", payload));
   },
   login(payload: { username: string; password: string }) {

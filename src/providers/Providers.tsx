@@ -10,6 +10,7 @@ import { GlobalRealtimeBridge } from "@/features/notifications/GlobalRealtimeBri
 import { NotificationViewport } from "@/features/notifications/NotificationViewport";
 import InstallPromptListener from "@/features/pwa/InstallPromptListener";
 import { useTheme } from "@/lib/theme";
+import {RestoreGate} from "./RestoreGate"
 
 function ThemedToaster() {
   const { resolved } = useTheme();
@@ -37,9 +38,11 @@ export default function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <MotionConfig reducedMotion="user">
         <Tooltip.Provider delayDuration={350} skipDelayDuration={150}>
+          <RestoreGate>
           {children}
           <GlobalRealtimeBridge />
           <NotificationViewport />
+          </RestoreGate>
         </Tooltip.Provider>
       </MotionConfig>
       <ThemedToaster />

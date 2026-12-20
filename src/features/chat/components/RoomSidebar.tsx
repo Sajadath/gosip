@@ -61,6 +61,7 @@ import { ApiError, authApi, extractPasswordPreview, roomsApi, usersApi } from ".
 import { patchRoomInCache } from "../cache";
 import { useLightbox } from "../stores/lightbox";
 import { useRoomUi } from "../stores/room";
+import {Pin as ConversationPin} from "lucide-react"
 
 type FolderTab = "all" | "direct" | "groups";
 
@@ -214,6 +215,7 @@ function SidebarRoomItem({
             <span className="truncate text-[14.5px] font-semibold" dir="auto">
               {room.title}
             </span>
+            {room.pinnedAt&&<ConversationPin size={13} aria-label="Pinned"/>}
             {room.kind === "group" && room.hasPassword && (
               <Lock
                 className={cn("size-3 shrink-0", active ? "text-white/75" : "text-subtle")}
@@ -300,6 +302,7 @@ function SidebarRoomItem({
             <ContextMenu.Label className="truncate px-2.5 pb-1 pt-1 text-[11px] font-medium text-subtle">
               {room.title}
             </ContextMenu.Label>
+            <ContextMenu.Item className={menuItemClass} onSelect={async()=>{const res=await fetch("/api/history",{method:"POST",body:JSON.stringify({room:room.id,pinned:!room.pinnedAt})});if(!res.ok){sileo.error({title:"Could not change pin"});return}await queryClient.invalidateQueries({queryKey:["rooms"]})}}><ConversationPin size={16}/>{room.pinnedAt?"Unpin conversation":"Pin conversation"}</ContextMenu.Item>
             {canMute &&
               (room.muted ? (
                 <ContextMenu.Item className={menuItemClass} onSelect={() => void applyMute(false)}>
@@ -570,7 +573,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
   });
 
   const fetchedRooms = roomsQuery.data?.rooms ?? (currentRoom.isDraft ? [] : [currentRoom]);
-  const allRooms = fetchedRooms;
+  const allRooms = [...fetchedRooms].sort((a,b)=>(b.pinnedAt??"").localeCompare(a.pinnedAt??""));
   const directRooms = allRooms.filter((r) => r.kind === "dm" || r.kind === "saved");
   const groupRooms = allRooms.filter((r) => r.kind === "group" || r.kind === "lounge");
 

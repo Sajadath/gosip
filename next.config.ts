@@ -4,7 +4,7 @@ import { withSerwist } from "@serwist/turbopack";
 const nextConfig: NextConfig = {
   reactCompiler: true,
   poweredByHeader: false,
-  serverExternalPackages: ["music-metadata", "busboy", "@prisma/client", "prisma", "sharp"],
+  serverExternalPackages: ["tar","web-push","music-metadata", "busboy", "@prisma/client", "prisma", "sharp"],
   images: {
     localPatterns: [{ pathname: "/api/chat/**" }, { pathname: "/api/avatars/**" }, { pathname: "/api/backgrounds/**" }],
     formats: ["image/webp"],

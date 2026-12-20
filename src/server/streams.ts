@@ -35,6 +35,7 @@ const globalStreams = globalThis as unknown as {
 };
 
 const activeStreams = (globalStreams.__gosipLiveStreams ??= new Map<string, ActiveStreamRecord>());
+export function clearStreams(){activeStreams.clear()}
 
 function serializeStream(record: ActiveStreamRecord, extra?: { roomTitle?: string; roomHref?: string }): LiveStreamInfo {
   return {

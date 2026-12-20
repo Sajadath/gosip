@@ -43,6 +43,7 @@ else
   echo "[gosip] Creating new database at $DATA_DIR/gosip.db"
 fi
 
+node scripts/restore.mjs
 echo "[gosip] Syncing Prisma schema (no data loss)..."
 npx prisma db push --skip-generate
 

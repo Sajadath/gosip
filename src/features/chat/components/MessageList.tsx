@@ -185,6 +185,13 @@ export function MessageList({
   };
 
   useImperativeHandle(ref, () => ({ scrollToBottom, jumpTo }));
+  useEffect(()=>{
+   if(!isPending&&location.hash.startsWith('#message=')){
+    const id=location.hash.slice(9)
+    history.replaceState(history.state,'',location.pathname+location.search)
+    void jumpTo(id)
+   }
+  })
 
   useEffect(() => {
     if (atBottomRef.current && useRoomUi.getState().listPositioned) {

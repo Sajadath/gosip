@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { assertSameOrigin } from "./auth";
+import { record } from "./metrics";
+import { maintenance } from "./maintenance";
 
 export class HttpError extends Error {
   constructor(
@@ -43,14 +45,31 @@ const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 /** Wraps a route handler so thrown HttpError/ZodError turn into proper JSON responses. */
 export function handler<Args extends unknown[]>(fn: (...args: Args) => Promise<Response>) {
   return async (...args: Args): Promise<Response> => {
+    if (maintenance.progress.active)
+      return json(
+        { error: "Restore in progress", code: "RESTORING" },
+        { status: 503, headers: { "Retry-After": "3" } },
+      );
+    maintenance.requests++;
+    const started = performance.now();
+    let status = 500;
     try {
       const first = args[0];
       if (first instanceof Request && MUTATING_METHODS.has(first.method.toUpperCase())) {
         assertSameOrigin(first);
       }
-      return await fn(...args);
+      const response = await fn(...args);
+      status = response.status;
+      return response;
     } catch (error) {
-      return toErrorResponse(error);
+      const response = toErrorResponse(error);
+      status = response.status;
+      return response;
+    } finally {
+      maintenance.requests--;
+      const req = args[0];
+      if (req instanceof Request && !new URL(req.url).pathname.startsWith("/api/admin/"))
+        record(performance.now() - started, status);
     }
   };
 }

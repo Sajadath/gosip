@@ -222,7 +222,7 @@ export function GlobalRealtimeBridge() {
                 });
               }
 
-              if (document.hidden && notif.desktopEnabled) {
+              if (document.hidden && notif.desktopEnabled && !localStorage.getItem("gosip-push-enabled")) {
                 showDesktopNotification(room, message, body, () => {
                   router.push(room.href);
                 });
