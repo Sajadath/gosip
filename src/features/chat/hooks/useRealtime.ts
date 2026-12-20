@@ -83,13 +83,36 @@ export function useRealtime(room: Room) {
     }
 
     const ui = useRoomUi.getState();
-    ui.setConnection("connecting");
+    ui.setConnection(navigator.onLine ? "online" : "reconnecting");
     useStreamStore.getState().setRoom(room);
 
     let hasConnectedBefore = false;
+    let errorCount = 0;
+    let disposed = false;
+
+    const reportDisconnect = () => {
+      if (!disposed && useRoomUi.getState().roomInfo?.id === room) {
+        useRoomUi.getState().setConnection("reconnecting");
+      }
+    };
+
+    const handleOffline = () => reportDisconnect();
+    const handleOnline = () => {
+      if (!disposed && useRoomUi.getState().roomInfo?.id === room) {
+        errorCount = 0;
+      }
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+
+    // Only flag a stalled initial handshake after a generous grace period so fast room switching never flashes Reconnecting.
+    let warning = window.setTimeout(reportDisconnect, 7_000);
     const source = new EventSource(`/api/chat/${encodeURIComponent(room)}/events`);
 
     source.onopen = () => {
+      if (disposed) return;
+      errorCount = 0;
+      window.clearTimeout(warning);
       useRoomUi.getState().setConnection("online");
       if (hasConnectedBefore) {
         void queryClient.invalidateQueries({ queryKey: messagesKey(room) });
@@ -98,9 +121,24 @@ export function useRealtime(room: Room) {
       hasConnectedBefore = true;
     };
 
-    source.onerror = () => useRoomUi.getState().setConnection("reconnecting");
+    source.onerror = () => {
+      if (disposed) return;
+      errorCount += 1;
+      window.clearTimeout(warning);
+      if (!navigator.onLine) {
+        reportDisconnect();
+        return;
+      }
+      // During initial room switch handoff, ignore a single transient abort/retry and allow clean recovery.
+      if (!hasConnectedBefore && errorCount < 2) {
+        warning = window.setTimeout(reportDisconnect, 5_000);
+        return;
+      }
+      warning = window.setTimeout(reportDisconnect, 1_800);
+    };
 
     source.onmessage = (event) => {
+      if(disposed)return
       let data: ServerEvent;
       try {
         data = JSON.parse(event.data);
@@ -228,6 +266,11 @@ export function useRealtime(room: Room) {
     }, 1_000);
 
     return () => {
+      disposed = true;
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      window.clearTimeout(warning);
+      source.onopen = source.onerror = source.onmessage = null;
       source.close();
       window.clearInterval(prune);
       void streamEngine.leaveOrStop(room);

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import {
   Activity,
+  MessagesSquare,
   Archive,
   Users,
   UserPlus,
@@ -15,6 +16,7 @@ import { DropdownMenu, Tabs } from "radix-ui";
 import { motion } from "motion/react";
 import { sileo } from "sileo";
 import { Health } from "./Health";
+import { Rooms } from "./Rooms";
 import { Invites } from "./Invites";
 import type { Sample } from "@/server/metrics";
 import { menuContentClass, menuItemClass } from "@/components/ui/menu";
@@ -24,6 +26,7 @@ import type { Verified } from "@/server/restore";
 
 const tabs = [
   ["users", "Users", Users],
+  ["rooms", "Rooms", MessagesSquare],
   ["backup", "Backup", Archive],
   ["health", "Server health", Activity],
   ["registration", "Registration", UserPlus],
@@ -107,7 +110,9 @@ export function AdminSections({ section, change }: { section: Section; change: (
             animate={{ opacity: 1, y: 0 }}
             className={section === "backup" ? "mx-auto max-w-3xl pt-2" : "pt-2"}
           >
-            {!data ? (
+            {section === "rooms" ? (
+              <Rooms />
+            ) : !data ? (
               isError ? (
                 <Button onClick={() => void refetch()}>Retry</Button>
               ) : (

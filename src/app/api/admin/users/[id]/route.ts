@@ -2,9 +2,9 @@ import type { NextRequest } from "next/server";
 import type { AdminUserDetail, MemberRole, RoomKind } from "@/shared/chat";
 import { adminUpdateUserSchema } from "@/shared/schemas";
 import { toAdminUserSummary } from "@/server/admin";
-import { assertSameOrigin, hashPassword, requireAdmin, toSessionInfo } from "@/server/auth";
+import { assertSameOrigin, hashPassword, requireManagedUser, toSessionInfo } from "@/server/auth";
 import { deleteAvatarFile } from "@/server/avatars";
-import { deleteBackgroundFile } from "@/server/backgrounds";
+
 import { prisma } from "@/server/db";
 import { handler, HttpError, json, readJson } from "@/server/http";
 import { disconnectUserEverywhere, getHub } from "@/server/realtime";
@@ -24,13 +24,14 @@ async function loadUserDetail(userId: string): Promise<AdminUserDetail | null> {
         orderBy: { lastUsedAt: "desc" },
       },
       memberships: {
+        where:{room:{kind:{not:"saved"}}},
         include: { room: { select: { id: true, title: true, kind: true } } },
         orderBy: { joinedAt: "desc" },
       },
       _count: {
         select: {
           messages: true,
-          memberships: true,
+          memberships: {where:{room:{kind:{not:"saved"}}}},
           sessions: { where: { expiresAt: { gt: now } } },
           reactions: true,
           bansReceived: true,
@@ -63,8 +64,8 @@ async function loadUserDetail(userId: string): Promise<AdminUserDetail | null> {
 }
 
 export const GET = handler(async (request: NextRequest, { params }: Context) => {
-  await requireAdmin(request);
   const { id } = await params;
+  await requireManagedUser(request,id)
   const detail = await loadUserDetail(id);
   if (!detail) throw new HttpError(404, "User not found");
   return json({ user: detail });
@@ -72,13 +73,12 @@ export const GET = handler(async (request: NextRequest, { params }: Context) => 
 
 export const PATCH = handler(async (request: NextRequest, { params }: Context) => {
   assertSameOrigin(request);
-  const admin = await requireAdmin(request);
   const { id } = await params;
-
-  const target = await prisma.user.findUnique({ where: { id } });
-  if (!target) throw new HttpError(404, "User not found");
+  const {admin,target}=await requireManagedUser(request,id)
 
   const input = adminUpdateUserSchema.parse(await readJson(request));
+  if(target.status==="deactivated"&&input.status==="suspended")throw new HttpError(409,"Reactivate the account before setting a timed suspension.")
+  if(admin.kind!=="env"&&input.isAdmin!==undefined&&input.isAdmin!==target.isAdmin)throw new HttpError(403,"Only root can change admin roles")
   const isSelf = admin.userId !== null && target.id === admin.userId;
 
   // Prevent locking yourself out when acting as a promoted user account
@@ -120,8 +120,8 @@ export const PATCH = handler(async (request: NextRequest, { params }: Context) =
       data.suspendedUntil = null;
       data.moderationReason = "";
       data.moderatedAt = null;
-    } else if (input.status === "banned") {
-      data.status = "banned";
+    } else if (input.status === "banned"||input.status==="deactivated") {
+      data.status = input.status;
       data.suspendedUntil = null;
       data.moderationReason = input.moderationReason ?? target.moderationReason ?? "";
       data.moderatedAt = new Date();
@@ -149,30 +149,14 @@ export const PATCH = handler(async (request: NextRequest, { params }: Context) =
   if (input.clearAvatar) {
     data.avatarPath = null;
   }
-  if (input.chatBgPreset !== undefined) {
-    data.chatBgPreset = input.chatBgPreset;
-  }
-  if (input.chatBgBlur !== undefined) {
-    data.chatBgBlur = input.chatBgBlur;
-  }
-  if (input.chatBgDim !== undefined) {
-    data.chatBgDim = input.chatBgDim;
-  }
-  if (input.clearChatBg) {
-    data.chatBgPath = null;
-    if (!input.chatBgPreset || input.chatBgPreset === "custom") {
-      data.chatBgPreset = "default";
-    }
-  }
+
 
   await prisma.user.update({ where: { id: target.id }, data });
 
   if (input.clearAvatar && target.avatarPath) {
     await deleteAvatarFile(target.avatarPath);
   }
-  if (input.clearChatBg && target.chatBgPath) {
-    await deleteBackgroundFile(target.chatBgPath);
-  }
+
 
   if (shouldRevokeSessions) {
     await prisma.session.deleteMany({ where: { userId: target.id } });
@@ -194,8 +178,8 @@ export const PATCH = handler(async (request: NextRequest, { params }: Context) =
 
 export const DELETE = handler(async (request: NextRequest, { params }: Context) => {
   assertSameOrigin(request);
-  const admin = await requireAdmin(request);
   const { id } = await params;
+  const {admin}=await requireManagedUser(request,id)
 
   if (admin.userId !== null && id === admin.userId) {
     throw new HttpError(400, "You cannot delete your own account from the admin panel");

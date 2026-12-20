@@ -1,3 +1,4 @@
+import {availableRoom} from "@/server/rooms"
 import { requireAuth } from "@/server/auth";
 import { handler, json, readJson, HttpError } from "@/server/http";
 import { requireRoomAccess } from "@/server/rooms";
@@ -33,7 +34,7 @@ export const GET = handler(async (req: Request) => {
   const memberships = access
     ? [access.member]
     : await prisma.roomMember.findMany({
-        where: { userId: user.id, hidden: false, room: { bans: { none: { userId: user.id } } } },
+        where: { userId: user.id, hidden: false, room: { ...availableRoom(), bans: { none: { userId: user.id } } } },
       });
   const scope: Prisma.MessageWhereInput = {
     OR: memberships.map((m) => ({ roomId: m.roomId, createdAt: m.clearedAt ? { gt: m.clearedAt } : undefined })),

@@ -43,6 +43,7 @@ export const GET = handler(async (request: NextRequest) => {
   }
   if (filter === "active") whereParts.push({ status: "active" });
   else if (filter === "suspended") whereParts.push({ status: "suspended" });
+  else if(filter==="deactivated")whereParts.push({status:"deactivated"})
   else if (filter === "banned") whereParts.push({ status: "banned" });
   else if (filter === "admins") whereParts.push({ isAdmin: true });
 
@@ -69,7 +70,7 @@ export const GET = handler(async (request: NextRequest) => {
         _count: {
           select: {
             messages: true,
-            memberships: true,
+            memberships: {where:{room:{kind:{not:"saved"}}}},
             sessions: { where: { expiresAt: { gt: now } } },
           },
         },
@@ -81,7 +82,7 @@ export const GET = handler(async (request: NextRequest) => {
     prisma.user.count({ where: { status: "banned" } }),
     prisma.user.count({ where: { isAdmin: true } }),
     prisma.message.count(),
-    prisma.room.count(),
+    prisma.room.count({where:{kind:{not:"saved"}}}),
   ]);
 
   const stats: AdminOverviewStats = {
@@ -118,6 +119,7 @@ export const POST = handler(async (request: NextRequest) => {
   await requireAdmin(request);
 
   const input = adminCreateUserSchema.parse(await readJson(request));
+  if(input.isAdmin&&(await requireAdmin(request)).kind!=="env")throw new HttpError(403,"Only root can grant admin roles")
   const existing = await prisma.user.findUnique({
     where: { username: input.username },
     select: { id: true },
@@ -138,7 +140,7 @@ export const POST = handler(async (request: NextRequest) => {
     },
     include: {
       _count: {
-        select: { messages: true, memberships: true, sessions: true },
+        select: { messages: true, memberships: {where:{room:{kind:{not:"saved"}}}}, sessions: true },
       },
     },
   });

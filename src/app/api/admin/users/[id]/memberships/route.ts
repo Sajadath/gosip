@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { PUBLIC_LOUNGE_ID } from "@/shared/chat";
-import { assertSameOrigin, requireAdmin } from "@/server/auth";
+import { assertSameOrigin, requireManagedUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { handler, HttpError, json } from "@/server/http";
 import { getHub, publishToUser } from "@/server/realtime";
@@ -11,8 +11,8 @@ type Context = { params: Promise<{ id: string }> };
 
 export const DELETE = handler(async (request: NextRequest, { params }: Context) => {
   assertSameOrigin(request);
-  await requireAdmin(request);
   const { id } = await params;
+  await requireManagedUser(request,id)
 
   const roomId = new URL(request.url).searchParams.get("roomId");
   if (!roomId) throw new HttpError(400, "roomId query parameter is required");

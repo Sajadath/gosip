@@ -2,8 +2,8 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, AtSign, Copy, Forward, Trash2, UploadCloud, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { sileo } from "sileo";
 import { ConfirmDialog } from "@/components/ui/Dialog";
 import { IconButton } from "@/components/ui/IconButton";
@@ -12,7 +12,7 @@ import { GoLiveDialog } from "@/features/stream/GoLiveDialog";
 import { StreamStage } from "@/features/stream/StreamStage";
 import { useElementHeight } from "@/hooks/useElementHeight";
 import { copyText } from "@/lib/clipboard";
-import { SPRING_BOUNCY, SPRING_SNAPPY } from "@/lib/motion";
+import { EASE_SMOOTH, SPRING_BOUNCY, SPRING_SNAPPY } from "@/lib/motion";
 import type { Message, Room, RoomInfo } from "@/shared/chat";
 import { ApiError, chatApi } from "../api";
 import { removeMessage, ROOMS_QUERY_KEY } from "../cache";
@@ -22,6 +22,7 @@ import { useRealtime } from "../hooks/useRealtime";
 import { useUploadProcessor } from "../hooks/useUploadProcessor";
 import { useComposer } from "../stores/composer";
 import { useRoomUi } from "../stores/room";
+import { selectActiveRoom, useWorkspace } from "../stores/workspace";
 import { AudioEngine } from "./AudioEngine";
 import { ChatBackgroundLayer } from "./ChatBackgroundLayer";
 import { ChatHeader } from "./ChatHeader";
@@ -116,7 +117,6 @@ function SelectionActionBar({ room, roomInfo }: { room: Room; roomInfo: RoomInfo
   const askBatchDelete = useRoomUi((state) => state.askBatchDelete);
   const { messages } = useMessages(room);
 
-  // Escape key exits selection mode cleanly
   useEffect(() => {
     if (selectedIds.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -304,17 +304,30 @@ function hasFiles(event: DragEvent) {
   return [...event.dataTransfer.types].includes("Files");
 }
 
-function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
-  const liveInfo = useRoomUi((state) => (state.roomInfo?.id === initialInfo.id ? state.roomInfo : null));
+/**
+ * Persistent full-screen chat workspace kept mounted across `/chat`, `/r/[code]`, and `/dm/[userId]`.
+ * Sidebar, wallpaper, floating glass header/composer, and audio player never unmount on room switch.
+ */
+function PersistentRoomWorkspace({ activeRoom }: { activeRoom: RoomInfo }) {
+  const reducedMotion = useReducedMotion();
+  const liveInfo = useRoomUi((state) => (state.roomInfo?.id === activeRoom.id ? state.roomInfo : null));
   const selectionMode = useRoomUi((state) => state.selectedIds.length > 0);
-  const info = liveInfo ?? initialInfo;
+  const info = liveInfo ?? activeRoom;
   const room = info.id;
 
-  useEffect(() => {
-    useRoomUi.getState().resetForRoom(initialInfo);
-    return () => useRoomUi.getState().reset();
+  // Synchronously switch room UI state before paint without unmounting the shell
+  useLayoutEffect(() => {
+    useRoomUi.getState().resetForRoom(activeRoom);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialInfo.id]);
+  }, [activeRoom.id]);
+
+  // Keep room metadata fresh when authoritative SSR RoomInfo catches up with optimistic click
+  useEffect(() => {
+    const current = useRoomUi.getState().roomInfo;
+    if (current && current.id === activeRoom.id) {
+      useRoomUi.getState().setRoomInfo({ ...current, ...activeRoom });
+    }
+  }, [activeRoom]);
 
   useRealtime(room);
   useUploadProcessor(room);
@@ -368,22 +381,50 @@ function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
           }
         }}
       >
+        {/* Anchored glass header — stays steady while inner room identity morphs smoothly */}
         <ChatHeader room={info} onJump={jumpTo} ref={headerRef} />
-        <MessageList
-          ref={listRef}
-          room={room}
-          roomInfo={info}
-          topInset={headerHeight}
-          bottomInset={effectiveBottomInset}
-        />
+
+        {/* Silky GPU-accelerated Morphism message stage (zero horizontal jump, zero layout shift) */}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={room}
+              initial={reducedMotion ? false : { opacity: 0, scale: 1.012 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={
+                reducedMotion
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      scale: 0.986,
+                      transition: { duration: 0.15, ease: [0.32, 0.72, 0, 1] },
+                    }
+              }
+              transition={{ duration: reducedMotion ? 0 : 0.22, ease: EASE_SMOOTH }}
+              className="absolute inset-0 flex min-h-0 flex-col will-change-[transform,opacity]"
+            >
+              <MessageList
+                ref={listRef}
+                room={room}
+                roomInfo={info}
+                topInset={headerHeight}
+                bottomInset={effectiveBottomInset}
+              />
+            </motion.div>
+          </AnimatePresence>
+        </div>
+
         <FloatingJumpButtons
           bottom={effectiveBottomInset}
           onScrollBottom={scrollToBottom}
           onJumpMention={jumpTo}
         />
+
+        {/* Anchored floating glass composer — never jumps or remounts on chat switch */}
         <div className={selectionMode ? "pointer-events-none invisible" : undefined}>
           <Composer ref={composerRef} room={room} onSent={() => window.setTimeout(scrollToBottom, 60)} />
         </div>
+
         <AnimatePresence>
           {selectionMode && <SelectionActionBar room={room} roomInfo={info} />}
         </AnimatePresence>
@@ -431,10 +472,50 @@ function RoomView({ initialInfo }: { initialInfo: RoomInfo }) {
   );
 }
 
-export default function ChatRoom({ room }: { room: RoomInfo }) {
+/**
+ * Mounted once in `src/app/(workspace)/layout.tsx`.
+ * Keeps the entire chat UI shell alive across route transitions, while allowing
+ * non-room views (like RoomPasswordGate or access error screens) to render seamlessly.
+ */
+export function ChatWorkspaceShell({ children }: { children: ReactNode }) {
+  const activeRoom = useWorkspace(selectActiveRoom);
   const { isLoading } = useAuth();
 
-  if (isLoading) {
+  return (
+    <>
+      {activeRoom ? (
+        isLoading ? (
+          <div className="tg-wallpaper flex h-dvh flex-col pt-20">
+            <div className="relative z-[1] h-full">
+              <ListSkeleton />
+            </div>
+          </div>
+        ) : (
+          <PersistentRoomWorkspace activeRoom={activeRoom} />
+        )
+      ) : null}
+      {/* Always mount route children so <ChatRoom> registers its room and gates/errors render directly */}
+      {children}
+    </>
+  );
+}
+
+/**
+ * Thin route connector rendered by `/chat`, `/r/[code]`, and `/dm/[userId]`.
+ * Registers the server-resolved room into the persistent WorkspaceLayout shell.
+ */
+export default function ChatRoom({ room }: { room: RoomInfo }) {
+  const activeRoom = useWorkspace(selectActiveRoom);
+
+  useLayoutEffect(() => {
+    useWorkspace.getState().registerRoom(room);
+    return () => {
+      useWorkspace.getState().unregisterRoom();
+    };
+  }, [room]);
+
+  // During initial SSR before hydration registers the room, render a clean non-blank wallpaper frame
+  if (!activeRoom) {
     return (
       <div className="tg-wallpaper flex h-dvh flex-col pt-20">
         <div className="relative z-[1] h-full">
@@ -444,5 +525,5 @@ export default function ChatRoom({ room }: { room: RoomInfo }) {
     );
   }
 
-  return <RoomView key={room.id} initialInfo={room} />;
+  return null;
 }

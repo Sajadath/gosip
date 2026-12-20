@@ -16,10 +16,10 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { Dialog as RadixDialog } from "radix-ui";
-import { useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { sileo } from "sileo";
 import {BackgroundPush} from "./BackgroundPush"
 import { Avatar } from "@/components/ui/Avatar";
@@ -33,11 +33,33 @@ import { playNotificationChime } from "@/features/notifications/sound";
 import { useNotifications } from "@/features/notifications/store";
 import { cn } from "@/lib/cn";
 import { formatRelative } from "@/lib/format";
-import { SPRING_PANEL, SPRING_PILL } from "@/lib/motion";
+import { EASE_SMOOTH, SPRING_PILL } from "@/lib/motion";
 import { LIMITS, type ChatBgPreset } from "@/shared/chat";
 import { useAuth } from "./store";
 
 export type SettingsTab = "profile" | "background" | "notifications" | "security" | "account";
+const TAB_ORDER: SettingsTab[] = ["profile", "background", "notifications", "security", "account"];
+
+const settingsPanelVariants = {
+  enter: (direction: number) => ({
+    opacity: 0,
+    x: direction * 18,
+    scale: 0.988,
+    filter: "blur(4px)",
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    scale: 1,
+    filter: "blur(0px)",
+  },
+  exit: (direction: number) => ({
+    opacity: 0,
+    x: direction * -18,
+    scale: 0.988,
+    filter: "blur(4px)",
+  }),
+};
 
 function ProgressRing({ progress }: { progress: number }) {
   const r = 34;
@@ -62,6 +84,125 @@ function ProgressRing({ progress }: { progress: number }) {
   );
 }
 
+function MeasuredPanel({
+  onMeasure,
+  children,
+}: {
+  onMeasure: (height: number) => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const isPresent = useIsPresent();
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !isPresent) return;
+
+    const emit = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      if (h > 0) onMeasure(h);
+    };
+    emit();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(emit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isPresent, onMeasure]);
+
+  return (
+    <div ref={ref} className="px-4 pb-5 pt-2">
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Morphism height-animated settings viewport:
+ * - Measures ONLY the active incoming tab via `useIsPresent()` (exiting tabs never affect height)
+ * - Clamps to available viewport height (88dvh - header & tabs)
+ * - Locks overflow-hidden during height morphs and uses zero-width-shift sheet scrolling
+ *   so scrollbars never flash or reflow text.
+ */
+function SettingsViewport({
+  tab,
+  direction,
+  children,
+}: {
+  tab: SettingsTab;
+  direction: number;
+  children: ReactNode;
+}) {
+  const reduced = useReducedMotion();
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  const [naturalHeight, setNaturalHeight] = useState<number | null>(null);
+  const [maxHeight, setMaxHeight] = useState<number>(() =>
+    typeof window !== "undefined" ? Math.max(260, Math.floor(window.innerHeight * 0.88 - 114)) : 620,
+  );
+  const [readyToAnimate, setReadyToAnimate] = useState(false);
+  const [morphing, setMorphing] = useState(false);
+
+  useEffect(() => {
+    const updateMax = () => {
+      setMaxHeight(Math.max(260, Math.floor(window.innerHeight * 0.88 - 114)));
+    };
+    window.addEventListener("resize", updateMax);
+    return () => window.removeEventListener("resize", updateMax);
+  }, []);
+
+  const handleMeasure = useCallback((measured: number) => {
+    setNaturalHeight((prev) => {
+      if (prev !== null && prev !== measured) {
+        setReadyToAnimate(true);
+        setMorphing(true);
+      }
+      return measured;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [tab]);
+
+  const clampedHeight = naturalHeight !== null ? Math.min(naturalHeight, maxHeight) : undefined;
+  const needsScroll = naturalHeight !== null && naturalHeight > maxHeight + 1;
+  const animateSmoothly = readyToAnimate && !reduced;
+
+  return (
+    <motion.div
+      ref={scrollRef}
+      initial={false}
+      animate={clampedHeight !== undefined ? { height: clampedHeight } : undefined}
+      transition={
+        animateSmoothly
+          ? { type: "spring", stiffness: 360, damping: 36, mass: 0.85 }
+          : { duration: 0 }
+      }
+      onAnimationComplete={() => setMorphing(false)}
+      className={cn(
+        "settings-scroll relative min-h-0 overscroll-contain",
+        !morphing && needsScroll ? "overflow-y-auto overflow-x-hidden" : "overflow-hidden",
+      )}
+    >
+      <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+        <motion.div
+          key={tab}
+          custom={direction}
+          variants={reduced ? undefined : settingsPanelVariants}
+          initial={reduced ? false : "enter"}
+          animate="center"
+          exit={reduced ? { opacity: 0 } : "exit"}
+          transition={{ duration: reduced ? 0 : 0.24, ease: EASE_SMOOTH }}
+          className="w-full"
+        >
+          <MeasuredPanel onMeasure={handleMeasure}>{children}</MeasuredPanel>
+        </motion.div>
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -74,7 +215,16 @@ export function SettingsDialog({
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user, setUser } = useAuth();
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [{ tab, direction }, setTabState] = useState<{ tab: SettingsTab; direction: number }>({
+    tab: initialTab,
+    direction: 1,
+  });
+
+  const selectTab = (next: SettingsTab) => {
+    if (next === tab) return;
+    const dir = TAB_ORDER.indexOf(next) > TAB_ORDER.indexOf(tab) ? 1 : -1;
+    setTabState({ tab: next, direction: dir });
+  };
 
   // Profile fields
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
@@ -141,7 +291,7 @@ export function SettingsDialog({
   const [prevOpen, setPrevOpen] = useState(false);
   if (open && !prevOpen) {
     setPrevOpen(true);
-    setTab(initialTab);
+    setTabState({ tab: initialTab, direction: 1 });
     if (user) {
       setDisplayName(user.displayName);
       setUsername(user.username);
@@ -352,9 +502,9 @@ export function SettingsDialog({
               </RadixDialog.Close>
             </header>
 
-            {/* Segmented Pill Tabs */}
-            <div className="shrink-0 px-4 pb-2">
-              <div className="grid grid-cols-5 gap-1 rounded-[16px] bg-raised/60 p-1" role="tablist">
+            {/* Segmented Morphism Pill Tabs */}
+            <div className="shrink-0 px-4 pb-2.5">
+              <div className="grid grid-cols-5 gap-1 rounded-[16px] bg-input-pill p-1 ring-1 ring-inset ring-line" role="tablist">
                 {tabs.map(({ id, label, icon: Icon }) => {
                   const selected = tab === id;
                   return (
@@ -363,20 +513,20 @@ export function SettingsDialog({
                       type="button"
                       role="tab"
                       aria-selected={selected}
-                      onClick={() => setTab(id)}
+                      onClick={() => selectTab(id)}
                       className={cn(
-                        "relative flex h-8 items-center justify-center gap-1 rounded-[12px] px-1 text-[11.5px] font-medium transition-colors duration-150",
-                        selected ? "text-accent-text" : "text-muted hover:text-ink",
+                        "relative flex h-8 items-center justify-center gap-1 rounded-[12px] px-1 text-[11.5px] font-semibold transition-colors duration-150",
+                        selected ? "text-ink" : "text-muted hover:text-ink",
                       )}
                     >
                       {selected && (
                         <motion.span
                           layoutId="settings-tab-pill"
                           transition={SPRING_PILL}
-                          className="absolute inset-0 rounded-[12px] bg-accent-subtle"
+                          className="absolute inset-0 rounded-[12px] bg-surface shadow-sm ring-1 ring-line"
                         />
                       )}
-                      <Icon className="relative z-[1] size-3.5 shrink-0" aria-hidden="true" />
+                      <Icon className={cn("relative z-[1] size-3.5 shrink-0 transition-colors", selected && "text-accent-text")} aria-hidden="true" />
                       <span className="relative z-[1] hidden truncate sm:inline">{label}</span>
                     </button>
                   );
@@ -384,18 +534,9 @@ export function SettingsDialog({
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 pt-2">
-              <AnimatePresence mode="wait" initial={false}>
-                {tab === "profile" && (
-                  <motion.form
-                    key="profile"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={SPRING_PANEL}
-                    onSubmit={saveProfile}
-                    className="space-y-4"
-                  >
+            <SettingsViewport tab={tab} direction={direction}>
+              {tab === "profile" && (
+                <form onSubmit={saveProfile} className="space-y-4">
                     <div className="flex flex-col items-center gap-2.5 rounded-[18px] bg-input-pill p-4">
                       <input
                         ref={fileInputRef}
@@ -502,18 +643,11 @@ export function SettingsDialog({
                         {savingProfile ? <Spinner className="size-4" /> : "Save changes"}
                       </Button>
                     </div>
-                  </motion.form>
-                )}
+                </form>
+              )}
 
-                {tab === "background" && (
-                  <motion.div
-                    key="background"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={SPRING_PANEL}
-                    className="space-y-4"
-                  >
+              {tab === "background" && (
+                <div className="space-y-4">
                     {/* Live Mini Chat Preview */}
                     <div className="tg-wallpaper relative h-36 w-full overflow-hidden rounded-[20px] ring-1 ring-inset ring-line">
                       <ChatBackgroundSurface bg={previewBg} />
@@ -666,18 +800,11 @@ export function SettingsDialog({
                         </Button>
                       </div>
                     )}
-                  </motion.div>
-                )}
+                </div>
+              )}
 
-                {tab === "notifications" && (
-                  <motion.div
-                    key="notifications"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={SPRING_PANEL}
-                    className="space-y-3"
-                  >
+              {tab === "notifications" && (
+                <div className="space-y-3">
                     <label className="flex cursor-pointer items-center justify-between gap-3 rounded-[18px] bg-input-pill p-4">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-ink">In-app popups</p>
@@ -748,18 +875,11 @@ export function SettingsDialog({
                         )}
                       </div>
                     </div>
-                  </motion.div>
-                )}
+                </div>
+              )}
 
-                {tab === "security" && (
-                  <motion.div
-                    key="security"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={SPRING_PANEL}
-                    className="space-y-4"
-                  >
+              {tab === "security" && (
+                <div className="space-y-4">
                     <form onSubmit={changePassword} className="space-y-3 rounded-[18px] bg-input-pill p-4">
                       <h3 className="text-xs font-semibold text-muted">Change password</h3>
                       <input
@@ -841,18 +961,11 @@ export function SettingsDialog({
                         </ul>
                       )}
                     </div>
-                  </motion.div>
-                )}
+                </div>
+              )}
 
-                {tab === "account" && (
-                  <motion.div
-                    key="account"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={SPRING_PANEL}
-                    className="space-y-4"
-                  >
+              {tab === "account" && (
+                <div className="space-y-4">
                     <div className="flex items-center justify-between gap-3 rounded-[18px] bg-input-pill p-4">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-ink">Sign out</p>
@@ -892,10 +1005,9 @@ export function SettingsDialog({
                         </Button>
                       </div>
                     </form>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                </div>
+              )}
+            </SettingsViewport>
           </RadixDialog.Content>
         </RadixDialog.Portal>
       </RadixDialog.Root>

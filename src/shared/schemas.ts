@@ -74,17 +74,12 @@ export const adminUpdateUserSchema = z.object({
   newPassword: passwordSchema.optional(),
   revokeSessionsOnPasswordChange: z.boolean().optional().default(true),
   isAdmin: z.boolean().optional(),
-  status: z.enum(["active", "suspended", "banned"]).optional(),
+  status: z.enum(["active", "suspended", "banned", "deactivated"]).optional(),
   suspendedUntil: z.string().datetime().nullable().optional(),
   suspendMinutes: z.number().int().min(1).max(525_600 * 5).nullable().optional(),
   moderationReason: z.string().trim().max(300).optional(),
   clearAvatar: z.boolean().optional(),
-  chatBgPreset: z
-    .enum(["default", "aurora", "ocean", "sunset", "emerald", "obsidian", "custom"])
-    .optional(),
-  chatBgBlur: z.number().int().min(0).max(20).optional(),
-  chatBgDim: z.number().int().min(0).max(80).optional(),
-  clearChatBg: z.boolean().optional(),
+
 });
 
 export const createMessageSchema = z.object({

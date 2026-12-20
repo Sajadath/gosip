@@ -69,9 +69,10 @@ interface RoomUiState {
 }
 
 const TYPING_TTL = 4_000;
+const membersByRoom = new Map<string, Member[]>();
 
 const initial = {
-  connection: "connecting" as ConnectionStatus,
+  connection: "online" as ConnectionStatus,
   roomInfo: null as RoomInfo | null,
   members: [] as Member[],
   banned: [] as BannedMember[],
@@ -98,7 +99,11 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
 
   setConnection: (connection) => set({ connection }),
   setRoomInfo: (roomInfo) => set({ roomInfo }),
-  setMembers: (members) => set({ members }),
+  setMembers: (members) =>
+    set((state) => {
+      if (state.roomInfo?.id) membersByRoom.set(state.roomInfo.id, members);
+      return { members };
+    }),
   markMemberRead: (userId, lastReadAt) =>
     set((state) => {
       let changed = false;
@@ -180,9 +185,12 @@ export const useRoomUi = create<RoomUiState>((set, get) => ({
   openPicker: (pickerFor) => set({ pickerFor }),
   resetForRoom: (roomInfo) => {
     const hasUnread = (roomInfo.unreadCount ?? 0) > 0 && roomInfo.kind !== "saved" && !roomInfo.isDraft;
+    const isOffline = typeof navigator !== "undefined" && !navigator.onLine;
     set({
       ...initial,
+      connection: isOffline ? "reconnecting" : "online",
       roomInfo,
+      members: membersByRoom.get(roomInfo.id) ?? [],
       unread: hasUnread ? (roomInfo.unreadCount ?? 0) : 0,
       atBottom: !hasUnread,
       initialLastReadAt: hasUnread ? (roomInfo.myLastReadAt ?? "1970-01-01T00:00:00.000Z") : null,

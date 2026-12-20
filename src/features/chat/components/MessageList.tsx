@@ -132,6 +132,7 @@ export function MessageList({
   // Signal to useRealtime once Virtuoso has mounted and positioned at the last seen message (or bottom)
   useEffect(() => {
     if (isPending) return;
+    if (useRoomUi.getState().roomInfo?.id !== room) return;
     if (messages.length === 0) {
       atBottomRef.current = true;
       useRoomUi.getState().setAtBottom(true);
@@ -141,14 +142,16 @@ export function MessageList({
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
-        useRoomUi.getState().setListPositioned(true);
+        if (useRoomUi.getState().roomInfo?.id === room) {
+          useRoomUi.getState().setListPositioned(true);
+        }
       });
     });
     return () => {
       window.cancelAnimationFrame(raf1);
       if (raf2) window.cancelAnimationFrame(raf2);
     };
-  }, [isPending, messages.length]);
+  }, [isPending, messages.length, room]);
 
   const scrollToBottom = (behavior: "smooth" | "auto" = "smooth") => {
     virtuoso.current?.scrollToIndex({ index: "LAST", align: "end", behavior });
@@ -253,7 +256,9 @@ export function MessageList({
         followOutput={(atBottom) => (atBottom ? "smooth" : false)}
         atBottomStateChange={(atBottom) => {
           atBottomRef.current = atBottom;
-          useRoomUi.getState().setAtBottom(atBottom);
+          if (useRoomUi.getState().roomInfo?.id === room) {
+            useRoomUi.getState().setAtBottom(atBottom);
+          }
         }}
         startReached={() => {
           if (hasNextPage && !isFetchingNextPage) void fetchNextPage();

@@ -24,20 +24,11 @@ import { Spinner } from "@/components/ui/Spinner";
 import { ApiError } from "@/features/chat/api";
 import { cn } from "@/lib/cn";
 import { formatFullDateTime } from "@/lib/format";
-import { LIMITS, type AdminUserDetail, type ChatBgPreset } from "@/shared/chat";
+import { LIMITS, type AdminUserDetail } from "@/shared/chat";
 import { adminApi } from "./api";
 
 type TabId = "profile" | "security" | "moderation" | "rooms";
 
-const BG_PRESETS: { value: ChatBgPreset; label: string }[] = [
-  { value: "default", label: "Default" },
-  { value: "aurora", label: "Aurora" },
-  { value: "ocean", label: "Ocean" },
-  { value: "sunset", label: "Sunset" },
-  { value: "emerald", label: "Emerald" },
-  { value: "obsidian", label: "Obsidian" },
-  { value: "custom", label: "Custom" },
-];
 
 const SUSPEND_PRESETS = [
   { label: "1 hour", minutes: 60 },
@@ -55,6 +46,7 @@ const TABS: { id: TabId; label: string; icon: typeof UserIcon }[] = [
 
 function UserManageBody({
   target,
+  root,
   isSelf,
   tab,
   setTab,
@@ -62,6 +54,7 @@ function UserManageBody({
   onDeleted,
 }: {
   target: AdminUserDetail;
+  root:boolean;
   isSelf: boolean;
   tab: TabId;
   setTab: (tab: TabId) => void;
@@ -74,9 +67,7 @@ function UserManageBody({
   const [username, setUsername] = useState(target.username);
   const [bio, setBio] = useState(target.bio);
   const [isAdmin, setIsAdmin] = useState(target.isAdmin);
-  const [bgPreset, setBgPreset] = useState<ChatBgPreset>(target.chatBackground.preset);
-  const [bgBlur, setBgBlur] = useState(target.chatBackground.blur);
-  const [bgDim, setBgDim] = useState(target.chatBackground.dim);
+
   const [savingProfile, setSavingProfile] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
@@ -100,10 +91,7 @@ function UserManageBody({
         displayName: displayName.trim(),
         username: username.trim(),
         bio: bio.trim(),
-        isAdmin,
-        chatBgPreset: bgPreset,
-        chatBgBlur: bgBlur,
-        chatBgDim: bgDim,
+        ...(root?{isAdmin}:{}),
       });
       sileo.success({ title: "User profile updated" });
       await onRefresh();
@@ -149,18 +137,6 @@ function UserManageBody({
     }
   };
 
-  const handleClearChatBg = async () => {
-    try {
-      await adminApi.updateUser(target.id, { clearChatBg: true });
-      sileo.success({ title: "Custom background cleared" });
-      await onRefresh();
-    } catch (error) {
-      sileo.error({
-        title: "Couldn't clear background",
-        description: error instanceof ApiError ? error.message : undefined,
-      });
-    }
-  };
 
   const handleResetPassword = async (event: FormEvent) => {
     event.preventDefault();
@@ -201,7 +177,7 @@ function UserManageBody({
   };
 
   const handleModerate = async (payload: {
-    status: "active" | "suspended" | "banned";
+    status: "active" | "suspended" | "banned" | "deactivated";
     suspendMinutes?: number | null;
     suspendedUntil?: string | null;
   }) => {
@@ -217,7 +193,7 @@ function UserManageBody({
           ? "Account restored to active"
           : payload.status === "banned"
             ? "User permanently banned"
-            : "User suspended";
+            : payload.status==="deactivated"?"User deactivated":"User suspended";
       sileo.success({ title: label });
       await onRefresh();
     } catch (error) {
@@ -280,7 +256,7 @@ function UserManageBody({
                   className={cn(
                     "rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize",
                     target.status === "active" && "bg-online/15 text-online",
-                    target.status === "suspended" && "bg-warning/15 text-warning",
+                    (target.status === "suspended"||target.status==="deactivated") && "bg-warning/15 text-warning",
                     target.status === "banned" && "bg-danger-subtle text-danger",
                   )}
                 >
@@ -398,65 +374,8 @@ function UserManageBody({
               />
             </div>
 
-            <div className="space-y-3 rounded-2xl border border-line bg-raised/40 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-ink">Chat Background Settings</p>
-                {target.chatBackground.imageUrl && (
-                  <Button size="sm" variant="ghost" onClick={() => void handleClearChatBg()}>
-                    Clear custom image
-                  </Button>
-                )}
-              </div>
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label htmlFor="admin-bg-preset" className="mb-1 block text-[11px] font-medium text-muted">
-                    Preset
-                  </label>
-                  <select
-                    id="admin-bg-preset"
-                    value={bgPreset}
-                    onChange={(e) => setBgPreset(e.target.value as ChatBgPreset)}
-                    className="h-9 w-full rounded-xl bg-surface px-2.5 text-xs text-ink outline-none ring-1 ring-line focus:ring-accent"
-                  >
-                    {BG_PRESETS.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="admin-bg-blur" className="mb-1 block text-[11px] font-medium text-muted">
-                    Blur ({bgBlur}px)
-                  </label>
-                  <input
-                    id="admin-bg-blur"
-                    type="range"
-                    min={0}
-                    max={20}
-                    value={bgBlur}
-                    onChange={(e) => setBgBlur(Number(e.target.value))}
-                    className="mt-2 w-full accent-accent"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="admin-bg-dim" className="mb-1 block text-[11px] font-medium text-muted">
-                    Dim ({bgDim}%)
-                  </label>
-                  <input
-                    id="admin-bg-dim"
-                    type="range"
-                    min={0}
-                    max={80}
-                    value={bgDim}
-                    onChange={(e) => setBgDim(Number(e.target.value))}
-                    className="mt-2 w-full accent-accent"
-                  />
-                </div>
-              </div>
-            </div>
 
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-line bg-raised/50 px-3.5 py-2.5">
+{root&&            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-line bg-raised/50 px-3.5 py-2.5">
               <span>
                 <span className="block text-sm font-medium text-ink">Administrator role</span>
                 <span className="block text-xs text-muted">
@@ -469,7 +388,7 @@ function UserManageBody({
                 onChange={(e) => setIsAdmin(e.target.checked)}
                 className="size-4 accent-accent"
               />
-            </label>
+            </label>}
 
             <div className="flex justify-end gap-2 pt-1">
               <Button type="submit" variant="primary" disabled={savingProfile}>
@@ -634,12 +553,14 @@ function UserManageBody({
                     <p className="text-xs text-muted">
                       {target.status === "banned"
                         ? "This user is permanently banned."
+                        :target.status==="deactivated"?"Deactivated until an administrator reactivates this account."
                         : target.status === "suspended"
                           ? `Suspended${target.suspendedUntil ? ` until ${formatFullDateTime(target.suspendedUntil)}` : ""}.`
                           : "Account is currently active."}
                     </p>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {target.status==="active"&&<Button size="sm" disabled={savingMod} onClick={()=>void handleModerate({status:"deactivated"})}>Deactivate</Button>}
                     {target.status !== "active" && (
                       <Button
                         size="sm"
@@ -647,7 +568,7 @@ function UserManageBody({
                         disabled={savingMod}
                         onClick={() => void handleModerate({ status: "active" })}
                       >
-                        <CheckCircle2 className="size-4" /> Restore to Active
+                        <CheckCircle2 className="size-4" /> Reactivate
                       </Button>
                     )}
                     {target.status !== "banned" && (
@@ -735,12 +656,14 @@ function UserManageBody({
 
 export function UserManageDialog({
   userId,
+  root,
   currentAdminId,
   open,
   onOpenChange,
   onMutated,
 }: {
   userId: string | null;
+  root:boolean;
   currentAdminId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -781,6 +704,7 @@ export function UserManageDialog({
         <UserManageBody
           key={`${target.id}-${detailQuery.dataUpdatedAt}`}
           target={target}
+          root={root}
           isSelf={target.id === currentAdminId}
           tab={tab}
           setTab={setTab}

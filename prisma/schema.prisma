@@ -65,6 +65,8 @@ model Room {
   dmKey           String?  @unique
   ownerId         String?
   pinnedMessageId String?
+  deactivated Boolean @default(false)
+  suspendedUntil DateTime?
   passwordHash    String?
   allowMemberAdd  Boolean  @default(false)
   createdAt       DateTime @default(now())

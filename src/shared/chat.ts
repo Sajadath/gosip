@@ -30,7 +30,7 @@ export interface ChatBackground {
   dim: number;
 }
 
-export type AccountStatus = "active" | "suspended" | "banned";
+export type AccountStatus = "active" | "suspended" | "banned" | "deactivated";
 
 export interface AuthUser extends UserPublic {
   createdAt: string;
@@ -53,7 +53,6 @@ export interface AdminUserSummary {
   createdAt: string;
   lastSeenAt: string;
   online: boolean;
-  chatBackground: ChatBackground;
   counts: {
     messages: number;
     rooms: number;

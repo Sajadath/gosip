@@ -15,7 +15,9 @@ test("isolated production routes", async (t) => {
     ...process.env,
     GOSIP_DATA_DIR: root,
     DATABASE_URL: "file:" + file,
-    GOSIP_ADMIN_USERNAMES: "alice",
+    GOSIP_ADMIN_USERNAMES: "alice,moderator",
+    ADMIN_USERNAME: "testroot",
+    ADMIN_PASSWORD: "root-test-password",
     NODE_ENV: "production",
   };
   new DatabaseSync(file).close();
@@ -54,6 +56,40 @@ test("isolated production routes", async (t) => {
   const register = (username) => ({ username, password: "testing-only", displayName: username });
   await api("auth/register", register("alice"), 201);
   const admin = cookie;
+  const rooms=await api("admin/rooms")
+  assert.equal(rooms.items.some(r=>r.kind==="saved"),false)
+  assert.equal(rooms.total,1)
+  assert.ok((await api("rooms")).rooms.some(r=>r.kind==="saved"))
+  const mod = (await api("auth/register", register("moderator"), 201)).user;
+  cookie = admin;
+  const manage = (status) =>
+    fetch(base + "admin/users/" + mod.id, {
+      method: "PATCH",
+      headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    });
+  assert.equal((await manage("deactivated")).status, 403);
+  await api("admin/login", { username: "testroot", password: "root-test-password" });
+  const rootAdmin = cookie;
+  assert.equal((await manage("deactivated")).status, 200);
+  cookie = "";
+  await api("auth/login", register("moderator"), 403);
+  cookie = rootAdmin;
+  assert.equal((await manage("active")).status, 200);
+  cookie = admin;
+  const group = (await api("rooms", { title: "Test room", password: "test-room-password" }, 201)).room;
+  const moderateRoom = (change) => api("admin/rooms", { id: group.id, change });
+  await moderateRoom({ action: "edit", title: "Updated group" });
+  assert.equal((await api("admin/rooms?q=Updated")).total, 1);
+  await moderateRoom({ action: "suspend", minutes: 60 });
+  await api("chat/" + group.id + "/messages", { text: "blocked" }, 403);
+  await moderateRoom({ action: "activate" });
+  await api("chat/" + group.id + "/messages", { text: "allowed" }, 201);
+  await moderateRoom({ action: "deactivate" });
+  await api("chat/" + group.id + "/messages", undefined, 403);
+  assert.equal((await api("history?q=allowed")).items.length, 0);
+  await moderateRoom({ action: "delete" });
+  assert.equal((await api("admin/rooms?q=Updated")).total, 0);
   const checkName = (username, status) => api("auth/availability", { username, displayName: "Test" }, status);
   await checkName("@ALICE", 409);
   await checkName("bad name", 400);

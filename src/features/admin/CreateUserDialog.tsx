@@ -10,10 +10,12 @@ import { LIMITS } from "@/shared/chat";
 import { adminApi } from "./api";
 
 export function CreateUserDialog({
+  root,
   open,
   onOpenChange,
   onCreated,
 }: {
+  root:boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
@@ -139,7 +141,7 @@ export function CreateUserDialog({
           />
         </div>
 
-        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-raised/60 px-3.5 py-2.5">
+{root&&        <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-line bg-raised/60 px-3.5 py-2.5">
           <span>
             <span className="block text-sm font-medium text-ink">Grant admin privileges</span>
             <span className="block text-xs text-muted">Allows full access to this admin panel</span>
@@ -150,7 +152,7 @@ export function CreateUserDialog({
             onChange={(e) => setIsAdmin(e.target.checked)}
             className="size-4 accent-accent"
           />
-        </label>
+        </label>}
 
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

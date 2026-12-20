@@ -36,12 +36,13 @@ import { adminApi } from "./api";
 import { CreateUserDialog } from "./CreateUserDialog";
 import { UserManageDialog } from "./UserManageDialog";
 
-type FilterTab = "all" | "active" | "suspended" | "banned" | "admins";
+type FilterTab = "all" | "active" | "suspended" | "deactivated" | "banned" | "admins";
 
 const FILTERS: { id: FilterTab; label: string }[] = [
   { id: "all", label: "All" },
   { id: "active", label: "Active" },
   { id: "suspended", label: "Suspended" },
+  {id:"deactivated",label:"Deactivated"},
   { id: "banned", label: "Banned" },
   { id: "admins", label: "Admins" },
 ];
@@ -309,6 +310,7 @@ export function AdminPanel({
                 <tbody className="divide-y divide-line">
                   {users.map((item) => {
                     const isSelf = adminUserId !== null && item.id === adminUserId;
+                    const protectedAdmin=item.isAdmin&&!isSelf&&!isEnvAdmin
                     return (
                       <tr key={item.id} className="transition-colors hover:bg-raised/50">
                         <th scope="row" className="border-b border-line px-4 py-3 font-normal">
@@ -346,7 +348,7 @@ export function AdminPanel({
                             className={cn(
                               "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize",
                               item.status === "active" && "bg-online/15 text-online",
-                              item.status === "suspended" && "bg-warning/15 text-warning",
+                              (item.status === "suspended"||item.status==="deactivated") && "bg-warning/15 text-warning",
                               item.status === "banned" && "bg-danger-subtle text-danger",
                             )}
                           >
@@ -376,16 +378,16 @@ export function AdminPanel({
 
                         <td data-label="Actions" className="border-b border-line px-4 py-3 text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                            <Button
+{protectedAdmin?<span className="text-xs text-muted">Root only</span>:                            <Button
                               size="sm"
                               variant="secondary"
                               onClick={() => setSelectedUserId(item.id)}
                             >
                               <Settings2 className="size-3.5" />
                               Manage
-                            </Button>
+                            </Button>}
 
-                            {!isSelf && (
+                            {!protectedAdmin&&!isSelf && (
                               <>
                                 {item.status === "active" ? (
                                   <Button
@@ -469,9 +471,9 @@ export function AdminPanel({
         </>}
       </div>
 
-      <CreateUserDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={refresh} />
+      <CreateUserDialog root={isEnvAdmin} open={createOpen} onOpenChange={setCreateOpen} onCreated={refresh} />
 
-      <UserManageDialog
+      <UserManageDialog root={isEnvAdmin}
         userId={selectedUserId}
         currentAdminId={adminUserId ?? ""}
         open={!!selectedUserId}

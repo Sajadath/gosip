@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { formatRelative } from "@/lib/format";
+import { EASE_SMOOTH } from "@/lib/motion";
 import type { RoomInfo } from "@/shared/chat";
 import { selectOnlineCount, useRoomUi } from "../stores/room";
 
@@ -43,12 +44,12 @@ export function RoomStatus({ room }: { room: RoomInfo }) {
 
   let key: string;
   let content: ReactNode;
-  if (connection !== "online") {
+  if (connection === "reconnecting") {
     key = connection;
     content = (
       <span className="flex items-center gap-1.5 text-warning">
         <span className="size-1.5 rounded-full bg-warning" aria-hidden="true" />
-        {connection === "connecting" ? "Connecting…" : "Reconnecting…"}
+        Reconnecting…
       </span>
     );
   } else if (recorders.length > 0) {
@@ -85,7 +86,7 @@ export function RoomStatus({ room }: { room: RoomInfo }) {
     const memberTotal = total || room.memberCount || 1;
     const label =
       room.kind === "lounge"
-        ? online <= 1
+        ? !total ? `${memberTotal} members` : online <= 1
           ? "Just you here"
           : `${online} online`
         : `${memberTotal} ${memberTotal === 1 ? "member" : "members"}${online > 0 ? ` · ${online} online` : ""}`;
@@ -99,13 +100,13 @@ export function RoomStatus({ room }: { room: RoomInfo }) {
 
   return (
     <div className="relative h-4 overflow-hidden text-xs" aria-live="polite">
-      <AnimatePresence mode="wait" initial={false}>
+      <AnimatePresence mode="popLayout" initial={false}>
         <motion.div
-          key={key}
-          initial={{ y: 6, opacity: 0 }}
+          key={`${room.id}-${key}`}
+          initial={{ y: 4, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
-          exit={{ y: -6, opacity: 0 }}
-          transition={{ duration: 0.15 }}
+          exit={{ y: -4, opacity: 0 }}
+          transition={{ duration: 0.16, ease: EASE_SMOOTH }}
           className="absolute inset-0 flex items-center"
         >
           {content}

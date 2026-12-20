@@ -63,6 +63,7 @@ const VALID_BG_PRESETS = new Set<ChatBgPreset>([
 export function effectiveAccountStatus(
   user: Pick<User, "status" | "suspendedUntil">,
 ): { status: AccountStatus; expiredSuspension: boolean } {
+  if (user.status === "deactivated") return { status: "deactivated", expiredSuspension: false };
   if (user.status === "banned") return { status: "banned", expiredSuspension: false };
   if (user.status === "suspended") {
     if (user.suspendedUntil && user.suspendedUntil.getTime() <= Date.now()) {
@@ -77,6 +78,7 @@ export function formatModerationMessage(
   user: Pick<User, "status" | "suspendedUntil" | "moderationReason">,
 ): string {
   const reason = user.moderationReason?.trim();
+  if(user.status==="deactivated")return "Your account is deactivated. Contact an administrator for reactivation."
   if (user.status === "banned") {
     return reason ? `Your account has been permanently banned: ${reason}` : "Your account has been permanently banned.";
   }
@@ -96,7 +98,7 @@ export async function assertUserCanAccess(user: User): Promise<User> {
       data: { status: "active", suspendedUntil: null, moderationReason: "", moderatedAt: null },
     });
   }
-  if (status === "banned" || status === "suspended") {
+  if (status !== "active") {
     throw new HttpError(403, formatModerationMessage(user));
   }
   return user;
@@ -244,7 +246,7 @@ export async function getSession(request?: Request): Promise<AuthContext | null>
   }
 
   const { status, expiredSuspension } = effectiveAccountStatus(session.user);
-  if (status === "banned" || status === "suspended") {
+  if (status !== "active") {
     await prisma.session.delete({ where: { id: session.id } }).catch(() => undefined);
     return null;
   }
@@ -377,6 +379,14 @@ export async function getAdminSession(request?: Request): Promise<AdminAuthConte
     return { kind: "user", username: userCtx.user.username, userId: userCtx.user.id };
   }
   return null;
+}
+
+export async function requireManagedUser(request: Request,id:string){
+ const admin=await requireAdmin(request)
+ const target=await prisma.user.findUnique({where:{id}})
+ if(!target)throw new HttpError(404,"User not found")
+ if(target.isAdmin&&admin.kind!=="env"&&admin.userId!==id)throw new HttpError(403,"Only the root administrator can manage another administrator.")
+ return {admin,target}
 }
 
 export async function requireAdmin(request?: Request): Promise<AdminAuthContext> {

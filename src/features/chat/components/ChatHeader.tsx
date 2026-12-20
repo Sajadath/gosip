@@ -33,7 +33,7 @@ import { useAuth } from "@/features/auth/store";
 import { streamEngine } from "@/features/stream/engine";
 import { useStreamStore } from "@/features/stream/store";
 import { cn } from "@/lib/cn";
-import { SPRING_BOUNCY, TRANSITION_COLLAPSE } from "@/lib/motion";
+import { EASE_SMOOTH, SPRING_BOUNCY, TRANSITION_COLLAPSE } from "@/lib/motion";
 import type { RoomInfo } from "@/shared/chat";
 import { roomsApi } from "../api";
 import { useAudio } from "../stores/audio";
@@ -276,43 +276,61 @@ export function ChatHeader({
                 useRoomUi.getState().setInfoOpen(!infoOpen);
               }
             }}
-            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full py-1 pl-0.5 pr-2 text-left transition-colors duration-150 hover:bg-raised/60"
+            className="relative flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden rounded-full py-1 pl-0.5 pr-2 text-left transition-colors duration-150 hover:bg-raised/60"
             aria-label={`${room.title}, toggle room info`}
           >
-            <span className="relative shrink-0">
-              {room.kind === "saved" ? (
-                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
-                  <Bookmark className="size-4 fill-current" aria-hidden="true" />
-                </span>
-              ) : room.kind === "lounge" ? (
-                <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
-                  <Hash className="size-4" aria-hidden="true" />
-                </span>
-              ) : (
-                <Avatar name={room.title} src={room.avatarUrl} className="size-9 text-xs" />
-              )}
-              {(room.kind !== "saved" || connection !== "online") && (
-                <span
-                  className={cn(
-                    "absolute bottom-0 right-0 size-2.5 rounded-full ring-2 ring-surface transition-colors",
-                    connection === "online" ? "bg-online" : "bg-warning",
-                  )}
-                  aria-hidden="true"
-                />
-              )}
-            </span>
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={`avatar-${room.id}`}
+                initial={{ opacity: 0, scale: 0.88, filter: "blur(3px)" }}
+                animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
+                exit={{ opacity: 0, scale: 0.88, filter: "blur(3px)" }}
+                transition={{ duration: 0.2, ease: EASE_SMOOTH }}
+                className="relative shrink-0"
+              >
+                {room.kind === "saved" ? (
+                  <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
+                    <Bookmark className="size-4 fill-current" aria-hidden="true" />
+                  </span>
+                ) : room.kind === "lounge" ? (
+                  <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-b from-[#9a86f2] to-[#745fd9] text-white">
+                    <Hash className="size-4" aria-hidden="true" />
+                  </span>
+                ) : (
+                  <Avatar name={room.title} src={room.avatarUrl} className="size-9 text-xs" />
+                )}
+                {(room.kind !== "saved" || connection === "reconnecting") && (
+                  <span
+                    className={cn(
+                      "absolute bottom-0 right-0 size-2.5 rounded-full ring-2 ring-surface transition-colors",
+                      connection === "reconnecting" ? "bg-warning" : "bg-online",
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+              </motion.span>
+            </AnimatePresence>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
-                  {room.title}
-                </span>
-                {room.kind === "group" && room.hasPassword && (
-                  <Lock className="size-3 shrink-0 text-subtle" aria-label="Password protected" />
-                )}
-                {room.muted && (
-                  <BellOff className="size-3 shrink-0 text-subtle" aria-label="Muted" />
-                )}
-              </span>
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={`title-${room.id}`}
+                  initial={{ opacity: 0, y: 4, filter: "blur(2px)" }}
+                  animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                  exit={{ opacity: 0, y: -4, filter: "blur(2px)" }}
+                  transition={{ duration: 0.18, ease: EASE_SMOOTH }}
+                  className="flex items-center gap-1.5"
+                >
+                  <span className="truncate text-[14.5px] font-semibold leading-tight tracking-tight text-ink" dir="auto">
+                    {room.title}
+                  </span>
+                  {room.kind === "group" && room.hasPassword && (
+                    <Lock className="size-3 shrink-0 text-subtle" aria-label="Password protected" />
+                  )}
+                  {room.muted && (
+                    <BellOff className="size-3 shrink-0 text-subtle" aria-label="Muted" />
+                  )}
+                </motion.span>
+              </AnimatePresence>
               <RoomStatus room={room} />
             </span>
           </button>

@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { assertSameOrigin, requireAdmin } from "@/server/auth";
+import { assertSameOrigin, requireManagedUser } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { handler, HttpError, json } from "@/server/http";
 import { disconnectUserEverywhere } from "@/server/realtime";
@@ -10,8 +10,8 @@ type Context = { params: Promise<{ id: string }> };
 
 export const DELETE = handler(async (request: NextRequest, { params }: Context) => {
   assertSameOrigin(request);
-  await requireAdmin(request);
   const { id } = await params;
+  await requireManagedUser(request,id)
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true } });
   if (!target) throw new HttpError(404, "User not found");

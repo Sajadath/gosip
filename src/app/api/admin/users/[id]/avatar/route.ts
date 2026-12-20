@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { assertSameOrigin, requireAdmin } from "@/server/auth";
+import { assertSameOrigin, requireManagedUser } from "@/server/auth";
 import { deleteAvatarFile, receiveAndSaveAvatar } from "@/server/avatars";
 import { avatarUrl } from "@/server/config";
 import { prisma } from "@/server/db";
@@ -12,8 +12,8 @@ type Context = { params: Promise<{ id: string }> };
 
 export const POST = handler(async (request: NextRequest, { params }: Context) => {
   assertSameOrigin(request);
-  await requireAdmin(request);
   const { id } = await params;
+  await requireManagedUser(request,id)
 
   const target = await prisma.user.findUnique({ where: { id }, select: { id: true, avatarPath: true } });
   if (!target) throw new HttpError(404, "User not found");

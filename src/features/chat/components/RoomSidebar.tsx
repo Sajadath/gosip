@@ -58,9 +58,11 @@ import {
   type UserPublic,
 } from "@/shared/chat";
 import { ApiError, authApi, extractPasswordPreview, roomsApi, usersApi } from "../api";
-import { patchRoomInCache } from "../cache";
+import { messageOptions } from "../hooks/useMessages";
+import { messagesKey, patchRoomInCache } from "../cache";
 import { useLightbox } from "../stores/lightbox";
 import { useRoomUi } from "../stores/room";
+import { useWorkspace } from "../stores/workspace";
 import {Pin as ConversationPin} from "lucide-react"
 
 type FolderTab = "all" | "direct" | "groups";
@@ -159,13 +161,24 @@ function RoomAvatar({ room, active }: { room: RoomInfo; active: boolean }) {
 function SidebarRoomItem({
   room,
   active,
+  pillLayoutId,
   onClose,
 }: {
   room: RoomInfo;
   active: boolean;
+  pillLayoutId: string;
   onClose?: () => void;
 }) {
   const queryClient = useQueryClient();
+  const router=useRouter()
+  const warmRoom=()=>{
+    if(active||room.isDraft)return
+    router.prefetch(room.href)
+    const queryKey=messagesKey(room.id)
+    if(!queryClient.getQueryData(queryKey)){
+      void queryClient.prefetchInfiniteQuery(messageOptions(room.id))
+    }
+  }
   const unread = active ? 0 : (room.unreadCount ?? 0);
   const canMute = room.kind !== "saved" && !room.isDraft;
   const hasContextMenu = !room.isDraft && (canMute || room.kind === "saved");
@@ -201,15 +214,33 @@ function SidebarRoomItem({
   const row = (
     <Link
       href={room.href}
-      onClick={onClose}
+      scroll={false}
+      onPointerEnter={warmRoom}
+      onFocus={warmRoom}
+      onPointerDown={warmRoom}
+      onClick={(event) => {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0) {
+          useWorkspace.getState().selectOptimisticRoom(room);
+        }
+        onClose?.();
+      }}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-[14px] px-2.5 py-2 transition-[background-color,transform] duration-150 active:scale-[0.985]",
-        active ? "bg-accent text-accent-ink" : "text-ink hover:bg-raised",
+        "relative flex items-center gap-3 rounded-[14px] px-2.5 py-2 transition-[color,background-color,transform] duration-150 active:scale-[0.985]",
+        active ? "text-accent-ink" : "text-ink hover:bg-raised",
       )}
     >
-      <RoomAvatar room={room} active={active} />
-      <span className="min-w-0 flex-1">
+      {active && (
+        <motion.span
+          layoutId={pillLayoutId}
+          transition={SPRING_PILL}
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-accent shadow-sm"
+        />
+      )}
+      <span className="relative z-[1] flex shrink-0">
+        <RoomAvatar room={room} active={active} />
+      </span>
+      <span className="relative z-[1] min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1">
             <span className="truncate text-[14.5px] font-semibold" dir="auto">
@@ -533,7 +564,15 @@ function SidebarMenu({
   );
 }
 
-function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClose?: () => void }) {
+function SidebarContent({
+  currentRoom,
+  pillLayoutId,
+  onClose,
+}: {
+  currentRoom: RoomInfo;
+  pillLayoutId: string;
+  onClose?: () => void;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -794,6 +833,7 @@ function SidebarContent({ currentRoom, onClose }: { currentRoom: RoomInfo; onClo
                     key={room.id}
                     room={room}
                     active={currentRoom.id === room.id}
+                    pillLayoutId={`${pillLayoutId}-${folder}`}
                     onClose={onClose}
                   />
                 ))}
@@ -899,7 +939,7 @@ export function RoomSidebar({ currentRoom }: { currentRoom: RoomInfo }) {
         className="relative z-[1] hidden h-full w-[328px] shrink-0 p-2.5 pr-0 lg:flex xl:w-[348px]"
       >
         <div className="tg-island flex h-full w-full overflow-hidden rounded-[22px]">
-          <SidebarContent currentRoom={currentRoom} />
+          <SidebarContent currentRoom={currentRoom} pillLayoutId="sidebar-active-room-desktop" />
         </div>
       </aside>
 
@@ -912,7 +952,11 @@ export function RoomSidebar({ currentRoom }: { currentRoom: RoomInfo }) {
               className="tg-island fixed inset-y-2 left-2 z-[101] w-[min(86vw,340px)] overflow-hidden overscroll-contain rounded-[22px] outline-none data-[state=open]:animate-drawer-in data-[state=closed]:animate-drawer-out"
             >
               <Dialog.Title className="sr-only">Chats</Dialog.Title>
-              <SidebarContent currentRoom={currentRoom} onClose={() => setOpen(false)} />
+              <SidebarContent
+                currentRoom={currentRoom}
+                pillLayoutId="sidebar-active-room-mobile"
+                onClose={() => setOpen(false)}
+              />
             </Dialog.Content>
           </Dialog.Portal>
         </Dialog.Root>

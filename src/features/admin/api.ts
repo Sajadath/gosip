@@ -1,4 +1,4 @@
-import type { AccountStatus, AdminOverviewStats, AdminUserDetail, AdminUserSummary, ChatBgPreset } from "@/shared/chat";
+import type { AccountStatus, AdminOverviewStats, AdminUserDetail, AdminUserSummary } from "@/shared/chat";
 import { ApiError } from "@/features/chat/api";
 
 async function adminRequest<T>(url: string, init?: RequestInit): Promise<T> {
@@ -49,10 +49,7 @@ export interface AdminUpdateUserPayload {
   suspendMinutes?: number | null;
   moderationReason?: string;
   clearAvatar?: boolean;
-  chatBgPreset?: ChatBgPreset;
-  chatBgBlur?: number;
-  chatBgDim?: number;
-  clearChatBg?: boolean;
+
 }
 
 export const adminApi = {

@@ -271,6 +271,14 @@ export async function ensureLoungeMembership(userId: string): Promise<void> {
 }
 
 /** Lists every room the authenticated user belongs to, sorted by most recent activity. */
+export function availableRoom(){
+ return {deactivated:false,OR:[{suspendedUntil:null},{suspendedUntil:{lte:new Date()}}]}
+}
+function assertRoomAvailable(room:PrismaRoom){
+ if(room.deactivated)throw new HttpError(403,"This room is deactivated.")
+ if(room.suspendedUntil&&room.suspendedUntil>new Date())throw new HttpError(403,"This room is temporarily suspended.")
+}
+
 export async function listUserRooms(userId: string): Promise<RoomInfo[]> {
   await ensureDbReady();
   await Promise.all([ensureSavedRoom(userId), ensureLoungeMembership(userId)]);
@@ -280,6 +288,7 @@ export async function listUserRooms(userId: string): Promise<RoomInfo[]> {
       userId,
       hidden: false,
       room: {
+        AND:availableRoom(),
         OR: [{ kind: { not: "dm" } }, { messages: { some: {} } }],
       },
     },
@@ -345,6 +354,7 @@ export async function requireRoomAccess(
 
   const { room, matchedByInvite } = await resolveRoomByIdOrCode(roomIdOrCode);
   if (!room) throw new HttpError(404, "Room not found");
+  assertRoomAvailable(room)
 
   if (room.kind === "saved" && room.ownerId !== userId) {
     throw new HttpError(403, "You don't have access to this room");
@@ -400,6 +410,7 @@ export async function joinGroupWithPassword(
   if (!room || room.kind !== "group") {
     throw new HttpError(404, "Group not found");
   }
+  assertRoomAvailable(room)
 
   const ban = await prisma.roomBan.findUnique({
     where: { roomId_userId: { roomId: room.id, userId } },
@@ -526,6 +537,7 @@ export async function findExistingDm(viewerId: string, targetUserId: string): Pr
   const dmKey = [viewerId, targetUserId].sort().join(":");
   const room = await prisma.room.findUnique({ where: { dmKey } });
   if (!room) return null;
+  assertRoomAvailable(room)
 
   const membership = await prisma.roomMember.findUnique({
     where: { roomId_userId: { roomId: room.id, userId: viewerId } },
@@ -553,6 +565,7 @@ export async function getOrCreateDm(viewerId: string, targetUserId: string): Pro
 
   const dmKey = [viewerId, targetUserId].sort().join(":");
   let room = await prisma.room.findUnique({ where: { dmKey } });
+  if(room)assertRoomAvailable(room)
 
   if (!room) {
     room = await prisma.room.create({
