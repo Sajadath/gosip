@@ -380,6 +380,23 @@
   display: none;
 }
 
+/* Seamless browser autofill styling matching Gosip Day/Night surfaces */
+input:is(:autofill, :-webkit-autofill),
+input:is(:autofill, :-webkit-autofill):hover,
+input:is(:autofill, :-webkit-autofill):focus,
+textarea:is(:autofill, :-webkit-autofill),
+select:is(:autofill, :-webkit-autofill) {
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  box-shadow: inset 0 0 0 1000px var(--field-bg, var(--input-pill));
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+.gosip-field[data-field-idle="true"]:has(input:is(:autofill, :-webkit-autofill)) {
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
 /* Telegram-style on-demand media loader spin animations */
 @keyframes tg-loader-rotate {
   from {

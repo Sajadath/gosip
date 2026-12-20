@@ -260,18 +260,19 @@ function SmoothField({
       </motion.div>
 
       <div
+        data-field-idle={!focused && !hasError && !converged && !isLockedSuccess ? "true" : undefined}
         className={cn(
-          "relative flex h-12 items-center overflow-hidden border bg-input-pill/90 transition-[border-color,box-shadow,background-color,border-radius] duration-250",
+          "gosip-field relative flex h-12 items-center overflow-hidden border bg-[var(--field-bg)] transition-[border-color,box-shadow,background-color,border-radius] duration-250",
           radiusClass,
           isLockedSuccess
-            ? "border-online/70 bg-surface shadow-[0_0_0_2px_rgba(74,210,124,0.16)]"
+            ? "[--field-bg:var(--surface)] border-online/70 shadow-[0_0_0_2px_rgba(74,210,124,0.16)]"
             : hasError
-              ? "border-danger/70 bg-danger-subtle/20 shadow-[0_0_0_3px_rgba(255,89,100,0.12)]"
+              ? "[--field-bg:var(--input-pill)] border-danger/70 shadow-[0_0_0_3px_rgba(255,89,100,0.12)]"
               : converged
-                ? "border-accent/50 bg-surface/95 shadow-sm"
+                ? "[--field-bg:var(--surface)] border-accent/50 shadow-sm"
                 : focused
-                  ? "border-accent bg-surface shadow-[0_0_0_3px_var(--accent-subtle),0_8px_20px_-10px_rgba(135,116,225,0.4)]"
-                  : "border-line hover:border-line-strong",
+                  ? "[--field-bg:var(--surface)] border-accent shadow-[0_0_0_3px_var(--accent-subtle),0_8px_20px_-10px_rgba(135,116,225,0.4)]"
+                  : "[--field-bg:var(--input-pill)] border-line hover:border-line-strong",
         )}
       >
         {/* Smooth ball-drop orb socket clipped inside the input pill */}
